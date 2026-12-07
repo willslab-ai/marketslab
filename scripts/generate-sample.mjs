@@ -466,7 +466,7 @@ async function main() {
     },
     chart: {
       importId,
-      view: 'trend',
+      view: 'map',
       segment: false,
       model: 'both',
       degree: '3',
