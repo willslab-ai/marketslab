@@ -1239,11 +1239,43 @@ section.surface-panel {
  * Map & Comp Suggester Panel
  * ============================================================================ */
 
-#map-toolbar {
-  justify-content: space-between;
+.map-below-bar {
+  width: min(100%, calc(64vh * 1.6));
+  margin: var(--spacing-md) auto 0;
+  display: grid;
+  gap: var(--spacing-sm);
 }
 
-#map-toolbar > .field-note { flex: 1 1 18rem; }
+.map-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.map-legend-row:has(#map-legend[hidden]):has(.map-metric-field[hidden]) {
+  display: none;
+}
+
+.map-metric-field {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+#map-toolbar {
+  justify-content: center;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--color-border-secondary);
+}
+
+.map-png-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 #live-map-status:empty { display: none; }
 #online-subject-address { margin-bottom: .5rem; }
 
@@ -1257,10 +1289,6 @@ section.surface-panel {
   background: var(--color-bg-primary);
 }
 
-.map-viewport + #map-toolbar {
-  margin-top: var(--spacing-md);
-}
-
 #sales-map {
   display: block;
   width: 100%;
@@ -1272,9 +1300,11 @@ section.surface-panel {
 
 #map-legend {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 6px 14px;
-  margin: var(--spacing-sm) 0 var(--spacing-md);
+  margin: 0;
 }
 
 #map-legend[hidden] { display: none; }
@@ -1432,6 +1462,7 @@ section.surface-panel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--spacing-md);
 }
 
