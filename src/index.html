@@ -329,24 +329,6 @@
     </section>
 
     <section id="map-panel" class="surface-panel" aria-labelledby="map-tab" hidden>
-      <div id="map-toolbar" class="model-controls">
-        <button type="button" id="load-us-basemap" class="btn btn-primary btn-small">Load U.S. Basemap (USGS)</button>
-        <button type="button" id="save-viewport-map" class="btn btn-secondary btn-small" disabled>Save Offline Map Pack</button>
-        <div>
-          <button type="button" class="btn btn-secondary btn-small" id="copy-map-png" data-chart-png="sales-map" disabled>Copy Map PNG (2×)</button>
-          <span class="field-note" role="status"></span>
-        </div>
-        <div id="comp-controls" hidden>
-          <label class="inline-field">Number of comps <input id="comp-count" class="universal-text-input" type="number" min="1" max="30" step="1" value="6"></label>
-          <label class="comp-slider-field"><span>Distance <output for="comp-distance"></output></span><input id="comp-distance" type="range" min="0" max="100" value="33"></label>
-          <label class="comp-slider-field"><span>Recency <output for="comp-recency"></output></span><input id="comp-recency" type="range" min="0" max="100" value="33"></label>
-          <label class="comp-slider-field"><span>Living area <output for="comp-living"></output></span><input id="comp-living" type="range" min="0" max="100" value="33"></label>
-        </div>
-        <label class="inline-field">Color by <select id="map-metric"><option value="price">Sale price</option><option value="per-sf">Sale price per SF</option><option value="lot">Lot size</option><option value="year">Year built</option><option value="living">Living area</option><option value="dom">Days on market</option><option value="original-list-ratio">Sale price / original list price</option></select></label>
-      </div>
-      <p class="field-note map-privacy-note">Tile requests share this viewport with USGS and, in Aerial view, U.S. Census. Offline packs keep the loaded view, up to 64 images and 6 MB.</p>
-      <div id="map-legend" aria-label="Map color bands"></div>
-      <p id="live-map-status" class="field-note" role="status"></p>
       <div class="map-viewport">
         <svg id="sales-map" viewBox="0 0 1440 900" role="img" aria-label="Map of filtered closed sales"></svg>
         <div class="map-corner-controls">
@@ -360,16 +342,38 @@
           <button type="button" id="map-fit" title="Fit All Sales" aria-label="Fit All Sales"><span class="map-fit-icon" aria-hidden="true"></span></button>
         </div>
       </div>
-      <p id="comp-priority-note" class="field-note" hidden>More priority points give a factor more influence. <strong id="comp-weight-status" role="status"></strong></p>
-      <p id="map-summary" class="field-note" role="status"></p>
-      <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import" class="btn btn-secondary btn-small">Open Import</button> to locate missing addresses or open a saved offline map.</p>
-      <div id="comp-results" class="comp-results" hidden>
-        <table aria-label="Ranked comparable sales">
-          <thead><tr><th scope="col">Rank</th><th scope="col">Sale</th><th scope="col">Sale price</th><th scope="col">Distance</th><th scope="col">Closed</th><th scope="col">Living area difference</th><th scope="col">Score</th></tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="map-below-bar">
+        <div class="map-legend-row">
+          <div id="map-legend" aria-label="Map color bands"></div>
+          <label class="inline-field map-metric-field">Color by <select id="map-metric"><option value="price">Sale price</option><option value="per-sf">Sale price per SF</option><option value="lot">Lot size</option><option value="year">Year built</option><option value="living">Living area</option><option value="dom">Days on market</option><option value="original-list-ratio">Sale price / original list price</option></select></label>
+        </div>
+        <div id="comp-controls" hidden>
+          <label class="inline-field">Number of comps <input id="comp-count" class="universal-text-input" type="number" min="1" max="30" step="1" value="6"></label>
+          <label class="comp-slider-field"><span>Distance <output for="comp-distance"></output></span><input id="comp-distance" type="range" min="0" max="100" value="33"></label>
+          <label class="comp-slider-field"><span>Recency <output for="comp-recency"></output></span><input id="comp-recency" type="range" min="0" max="100" value="33"></label>
+          <label class="comp-slider-field"><span>Living area <output for="comp-living"></output></span><input id="comp-living" type="range" min="0" max="100" value="33"></label>
+        </div>
+        <p id="comp-priority-note" class="field-note" hidden>More priority points give a factor more influence. <strong id="comp-weight-status" role="status"></strong></p>
+        <p id="map-summary" class="field-note" role="status"></p>
+        <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import" class="btn btn-secondary btn-small">Open Import</button> to locate missing addresses or open a saved offline map.</p>
+        <div id="comp-results" class="comp-results" hidden>
+          <table aria-label="Ranked comparable sales">
+            <thead><tr><th scope="col">Rank</th><th scope="col">Sale</th><th scope="col">Sale price</th><th scope="col">Distance</th><th scope="col">Closed</th><th scope="col">Living area difference</th><th scope="col">Score</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="map-toolbar" class="model-controls map-actions-row">
+          <button type="button" id="load-us-basemap" class="btn btn-primary btn-small">Load U.S. Basemap (USGS)</button>
+          <button type="button" id="save-viewport-map" class="btn btn-secondary btn-small" disabled>Save Offline Map Pack</button>
+          <div class="map-png-action">
+            <button type="button" class="btn btn-secondary btn-small" id="copy-map-png" data-chart-png="sales-map" disabled>Copy Map PNG (2×)</button>
+            <span class="field-note" role="status"></span>
+          </div>
+        </div>
+        <p id="live-map-status" class="field-note" role="status"></p>
+        <p class="field-note map-privacy-note">Tile requests share this viewport with USGS and, in Aerial view, U.S. Census. Offline packs keep the loaded view, up to 64 images and 6 MB.</p>
+        <p class="field-note">Streets: USGS National Map. Aerial: USDA NAIP via USGS. Road overlay: U.S. Census Bureau. Address lookup: OpenStreetMap Nominatim &amp; public county GIS. Scroll to zoom and drag to pan.</p>
       </div>
-      <p class="field-note">Streets: USGS National Map. Aerial: USDA NAIP via USGS. Road overlay: U.S. Census Bureau. Address lookup: OpenStreetMap Nominatim &amp; public county GIS. Scroll to zoom and drag to pan.</p>
     </section>
 
     <dialog id="trend-verification" aria-labelledby="trend-verification-title" aria-describedby="verification-filters">

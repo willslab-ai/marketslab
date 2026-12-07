@@ -1117,11 +1117,6 @@ function drawMarketMap() {
   const legend = document.querySelector('#map-legend');
   legend.hidden = compMode;
   if (compMode) {
-    if (mapViewport.nextElementSibling !== mapToolbar) mapViewport.after(mapToolbar);
-  } else if (mapToolbar.nextElementSibling !== legend) {
-    legend.before(mapToolbar);
-  }
-  if (compMode) {
     const placements = new Map(mapped.map(item => [item.sale.rowId, item]));
     drawCompMap(mapped, market.map(sale => placements.get(sale.rowId) ?? { sale, location: null, position: null }));
     return;
