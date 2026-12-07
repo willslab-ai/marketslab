@@ -20,13 +20,21 @@ for (const view of ['trend', 'shape', 'map', 'comps', 'subject', 'import']) {
   }
 }
 
-for (const [panel, hero] of [['trend', 'id="trend-plot"'], ['shape', 'class="shape-grid"'], ['map', 'class="map-viewport"']]) {
-  test(panel + ' visual precedes the filter slot inside the panel', () => {
+for (const [panel, heroes] of [
+  ['trend', ['id="trend-plot"', 'id="trend-secondary-plot"']],
+  ['shape', ['class="shape-grid"']],
+  ['map', ['class="map-viewport"']]
+]) {
+  test(panel + ' visuals precede the filter slot inside the panel', () => {
     const start = html.indexOf('<section id="' + panel + '-panel"');
     assert.ok(start >= 0);
     const content = html.slice(start, html.indexOf('</section>', start));
-    assert.ok(content.indexOf(hero) >= 0);
-    assert.ok(content.indexOf(hero) < content.indexOf('class="view-filter-slot"'));
+    const slot = content.indexOf('class="view-filter-slot"');
+    assert.ok(slot >= 0);
+    for (const hero of heroes) {
+      assert.ok(content.indexOf(hero) >= 0);
+      assert.ok(content.indexOf(hero) < slot);
+    }
   });
 }
 
