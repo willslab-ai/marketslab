@@ -36,7 +36,7 @@ Built by **Will Cunningham** ([WillsLab.ai](https://willslab.ai)) through collab
 <p><strong>Price trends you can defend.</strong> Fit a linear or polynomial trend to sale price and price per square foot. Read the monthly rate and R². Then press <em>Verify Trends</em> to recompute the fit with an independent solver.</p>
 </td>
 <td width="50%" valign="top">
-<img src="./docs/assets/screen-map.jpg" alt="Closed sales on a USGS topo basemap, colored by price" width="100%">
+<img src="./docs/assets/screen-map-light.jpg" alt="Closed sales on a USGS topo basemap, colored by price, in Light mode" width="100%">
 <p><strong>See the whole market on a map.</strong> Color every closed sale by price, price per SF, lot size, year built or days on market. Load USGS topo or aerial imagery when you want it, and save it for offline use.</p>
 </td>
 </tr>
@@ -46,9 +46,19 @@ Built by **Will Cunningham** ([WillsLab.ai](https://willslab.ai)) through collab
 <p><strong>Rank your comps.</strong> The Comp Suggester weighs distance, recency and living area however you choose, then pins the best matches around your subject.</p>
 </td>
 <td width="50%" valign="top">
-<img src="./docs/assets/screen-shape.jpg" alt="Distributions for price, price per SF, living area and lot size" width="100%">
+<img src="./docs/assets/screen-shape-light.jpg" alt="Distributions for price, price per SF, living area and lot size, in Light mode" width="100%">
 <p><strong>Know the shape of the market.</strong> Histograms for price, price per SF, living area and lot size, with your subject and the median marked.</p>
 </td>
+</tr>
+</table>
+
+**Pick your look.** Dark, Light and Cyber themes, all in the same file.
+
+<table>
+<tr>
+<td width="33%"><img src="./docs/assets/screen-trends.jpg" alt="Trend chart in Dark mode" width="100%"><p align="center"><sub>DARK</sub></p></td>
+<td width="33%"><img src="./docs/assets/screen-trends-light.jpg" alt="Trend chart in Light mode" width="100%"><p align="center"><sub>LIGHT</sub></p></td>
+<td width="33%"><img src="./docs/assets/screen-trends-cyber.jpg" alt="Trend chart in Cyber mode" width="100%"><p align="center"><sub>CYBER</sub></p></td>
 </tr>
 </table>
 
@@ -69,7 +79,7 @@ Every demo uses synthetic sales. No real MLS data ships with MarketsLab.
 <p><a href="https://willslab.ai/marketslab/?case=inflection-turn"><strong>Boom to Cooling ↗</strong></a><br>A market that rises, peaks and turns. Watch a straight line miss what a curve catches.</p>
 </td>
 <td width="33%" valign="top">
-<a href="https://willslab.ai/marketslab/?case=rural-acreage"><img src="./docs/assets/demo-rural.jpg" alt="Rural Acreage sales with two outliers" width="100%"></a>
+<a href="https://willslab.ai/marketslab/?case=rural-acreage"><img src="./docs/assets/demo-rural-light.jpg" alt="Rural Acreage sales with two outliers, in Light mode" width="100%"></a>
 <p><a href="https://willslab.ai/marketslab/?case=rural-acreage"><strong>Rural Acreage & Outliers ↗</strong></a><br>Spot two non-arm’s-length transfers hiding in a flat market of 0.15 to 15 acre lots.</p>
 </td>
 </tr>
