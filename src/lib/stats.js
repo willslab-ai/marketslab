@@ -15,27 +15,30 @@ export function priceScale(highest) {
 }
 
 export function fitSales(points) {
-  if (!points.length) return null;
-  const first = Math.min(...points.map((point) => point.date));
-  const last = Math.max(...points.map((point) => point.date));
-  const span = last - first;
-  if (!span) return null;
-  const meanX = points.reduce((sum, point) => sum + (point.date - first) / span, 0) / points.length;
-  const meanY = points.reduce((sum, point) => sum + point.price, 0) / points.length;
-  let cross = 0, squared = 0;
-  for (const point of points) {
-    const dx = (point.date - first) / span - meanX;
-    cross += dx * (point.price - meanY);
-    squared += dx * dx;
-  }
-  const change = cross / squared;
-  return { first, last, start: meanY - change * meanX, change };
+  return fitPolynomial(points, 1);
+}
+
+// Two-sided 95% Student t critical values, indexed by residual degrees of freedom.
+// Above 30 df, use the third-order expansion around the standard normal quantile.
+function slopeInterval(daily, error, df, scaledR, spanDays) {
+  if (df < 1) return null;
+  const smallSample = [0, 12.706205, 4.302653, 3.182446, 2.776445, 2.570582, 2.446912,
+    2.364624, 2.306004, 2.262157, 2.228139, 2.200985, 2.178813, 2.160369, 2.144787,
+    2.131450, 2.119905, 2.109816, 2.100922, 2.093024, 2.085963, 2.079614, 2.073873,
+    2.068658, 2.063899, 2.059539, 2.055529, 2.051831, 2.048407, 2.045230, 2.042272];
+  const z = 1.959963985;
+  const t = smallSample[df] ?? (z + (z ** 3 + z) / (4 * df)
+    + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df ** 2)
+    + (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / (384 * df ** 3));
+  // The QR predictor spans [-1, 1]. Convert its coefficient uncertainty to dollars/day.
+  const margin = t * Math.sqrt(error / df) / Math.abs(scaledR) * 2 / spanDays;
+  return [daily - margin, daily + margin];
 }
 
 export function fitPolynomial(points, order) {
   const dates = points.map((point) => point.date);
   if (new Set(dates).size <= order) return null;
-  const first = Math.min(...dates), last = Math.max(...dates);
+  const first = dates.reduce((a, b) => Math.min(a, b)), last = dates.reduce((a, b) => Math.max(a, b));
   const normalize = (date) => (2 * (date - first)) / (last - first) - 1;
   const x = dates.map(normalize);
   const y = points.map((point) => point.price);
@@ -64,7 +67,16 @@ export function fitPolynomial(points, order) {
   }
   const predict = (date) => coefficients.reduceRight((value, coefficient) => value * normalize(date) + coefficient, 0);
   const start = predict(first);
-  return { first, last, start, change: predict(last) - start, predict };
+  const change = predict(last) - start;
+  const spanDays = (last - first) / dayMs;
+  const mean = y[0] + y.reduce((sum, value) => sum + (value - y[0]), 0) / y.length;
+  const total = y.reduce((sum, value) => sum + (value - mean) ** 2, 0);
+  const error = points.reduce((sum, { date, price }) => sum + (price - predict(date)) ** 2, 0);
+  return {
+    first, last, start, change, predict,
+    rSquared: total > 0 ? 1 - error / total : null,
+    slopeCI95: order === 1 ? slopeInterval(change / spanDays, error, y.length - 2, matrix[1][1], spanDays) : null
+  };
 }
 
 // Independently fit rows using Householder reflections on the scaled elapsed-day powers.
@@ -98,7 +110,7 @@ export function verificationFit(rows, order) {
     coefficients[index] = (row[order + 1] - known) / row[index];
   }
   const predict = (days) => coefficients.reduceRight((value, coefficient) => value * scale(days) + coefficient, 0);
-  const mean = rows.reduce((sum, row) => sum + row.price, 0) / rows.length;
+  const mean = rows[0].price + rows.reduce((sum, row) => sum + (row.price - rows[0].price), 0) / rows.length;
   const total = rows.reduce((sum, row) => sum + (row.price - mean) ** 2, 0);
   const error = rows.reduce((sum, row) => sum + (row.price - predict(row.days)) ** 2, 0);
   const start = predict(0);
@@ -108,6 +120,7 @@ export function verificationFit(rows, order) {
     start,
     daily,
     monthly: (daily * 365.2425) / 12,
+    slopeCI95: order === 1 ? slopeInterval(daily, error, rows.length - 2, matrix[1][1], span) : null,
     rSquared: total > 0 ? 1 - error / total : null
   };
 }
@@ -168,9 +181,10 @@ export function rankCompCandidates(candidates, weights) {
   return ranked.sort(
     (a, b) =>
       a.score - b.score ||
-      a.distance - b.distance ||
-      a.age - b.age ||
-      a.livingGap - b.livingGap ||
-      a.sale.listing.localeCompare(b.sale.listing)
+      weights[0] * (a.distance - b.distance) ||
+      weights[1] * (a.age - b.age) ||
+      weights[2] * (a.livingGap - b.livingGap) ||
+      String(a.sale.listing ?? '').localeCompare(String(b.sale.listing ?? '')) ||
+      String(a.sale.rowId ?? '').localeCompare(String(b.sale.rowId ?? ''))
   );
 }

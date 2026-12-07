@@ -1,3 +1,4 @@
+import { demoScenarios, scenarioById, scenarioCsv } from './lib/scenarios.js';
 import {
   THEME_MODES,
   getStoredThemeMode,
@@ -5,7 +6,8 @@ import {
   applyThemeMode,
   getChartColors
 } from './lib/theme.js';
-import { positiveNumber, usablePoint, inspectCsv } from './lib/csv.js';
+import { positiveNumber, usablePoint, inspectCsv, mappingForHeaders } from './lib/csv.js';
+import { chooseImportMapping } from './lib/import-mapper.js';
 import {
   dayMs,
   pricePerSF,
@@ -14,15 +16,13 @@ import {
   fitPolynomial,
   verificationFit,
   histogram,
-  distanceInMiles,
-  rankCompCandidates
 } from './lib/stats.js';
+import { fittedRates, marketNarrative, trendFitsAgree, chartPng } from './lib/export.js';
 import {
   mapWidth,
   mapHeight,
   addressZip,
-  streetKey,
-  addressKey,
+  addressKey, restoreProjectGeocodes,
   lookupAddressParts,
   matchesAddressLookup,
   mercator,
@@ -31,8 +31,12 @@ import {
   putMatch,
   createTimeoutSignal,
   countyAddresses,
+  makeCensusChunks, readCensusResults, joinCensusResults, unmatchedCensusSales,
   nominatimSubjectAddresses
 } from './lib/geocode.js';
+import {
+  mapPackTiles, mapPackBytes, visibleMapImages, makeOfflinePack, mapCoversPoints, nextFeatureOffset, rankFilteredComps
+} from './lib/map-layers.js';
 
 const picker = document.querySelector('#csv');
 const chooseCsv = document.querySelector('#choose-csv');
@@ -58,6 +62,7 @@ const degree = document.querySelector('#trend-degree');
 let sales = [];
 
 const plot = document.querySelector('#trend-plot');
+const exhibitSnapshots = new Map();
 const filterDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 const limits = [];
 const cutoffs = [];
@@ -117,6 +122,8 @@ const lotInput = document.querySelector('#subject-lot');
 const subjectPriceInput = document.querySelector('#subject-price');
 const subjectAddressInput = document.querySelector('#subject-address');
 const findSubjectAddressButton = document.querySelector('#find-subject-address');
+const onlineAddressButton = document.querySelector('#online-subject-address');
+const onlineAddressNote = document.querySelector('#online-address-note');
 const subjectAddressStatus = document.querySelector('#subject-address-status');
 const subjectAddressResults = document.querySelector('#subject-address-results');
 let subjectLookup = null;
@@ -300,7 +307,7 @@ function restoreChartState(state) {
   if (['price', 'per-sf', 'lot', 'year', 'living', 'dom', 'original-list-ratio'].includes(state.mapMetric)) {
     mapMetric.value = state.mapMetric;
   }
-  if (currentMap?.layers[state.mapLayer]) setMapLayer(state.mapLayer);
+  if (['aerial', 'streets'].includes(state.mapLayer)) setMapLayer(state.mapLayer);
   const view = state.mapView;
   if (view && [view.x, view.y, view.width].every(Number.isFinite) && view.width >= minMapWidth && view.width <= mapWidth) {
     setMapView(view.x, view.y, view.width);
@@ -344,12 +351,14 @@ function readImportRecord(db, recordKey) {
 
 function resetBounds() {
   if (!sales.length) return;
-  limits[0] = Math.min(...sales.map((point) => point.date)) / dayMs;
-  limits[1] = Math.max(...sales.map((point) => point.date)) / dayMs;
-  limits[2] = 0;
-  limits[3] = Math.max(...sales.map((point) => point.price));
-  limits[4] = 0;
-  limits[5] = sales.reduce((max, point) => Math.max(max, pricePerSF(point) ?? 0), 0) || 1;
+  let first = Infinity, last = -Infinity, maxPrice = 0, maxPerSF = 0;
+  for (const sale of sales) {
+    first = Math.min(first, sale.date);
+    last = Math.max(last, sale.date);
+    maxPrice = Math.max(maxPrice, sale.price);
+    maxPerSF = Math.max(maxPerSF, pricePerSF(sale) ?? 0);
+  }
+  limits.splice(0, limits.length, first / dayMs, last / dayMs, 0, maxPrice, 0, maxPerSF || 1);
   cutoffs.splice(0, cutoffs.length, ...limits);
   segmentPriceCutoffs.splice(0, segmentPriceCutoffs.length, ...limits);
 }
@@ -481,6 +490,7 @@ function drawHistogram(id, values, { label, unit: histUnit, subject }) {
   const summary = document.querySelector('#' + id + '-summary');
   svg.replaceChildren();
   svg.toggleAttribute('hidden', !values.length);
+  document.querySelector('[data-chart-png="' + svg.id + '"]').disabled = !values.length;
   const full = new Intl.NumberFormat('en-US', {
     style: histUnit === 'SF' ? 'decimal' : 'currency',
     currency: 'USD',
@@ -623,7 +633,7 @@ const compWeights = ['distance', 'recency', 'living'].map((field) => document.qu
 const compWeightStatus = document.querySelector('#comp-weight-status');
 const compMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 let compFrame = 0;
-let compMappedSales = [];
+let compFilteredSales = [];
 let compSceneLayer;
 const mapPanel = document.querySelector('#map-panel');
 const mapToolbar = document.querySelector('#map-toolbar');
@@ -681,16 +691,16 @@ function mapNode(tag, attributes) {
 
 function updateMapDetail() {
   const base = mapSvg.querySelector('#retrieved-base');
-  if (!base || !currentMap) return;
+  if (!base) return;
   const { x, y, width, height } = mapView;
   const details = width <= mapWidth / 1.6;
   for (const group of base.children) {
     const layer = group.dataset.layer;
-    const tiles = currentMap.layers[layer];
+    const tiles = currentMap?.layers[layer] ?? [];
     const visible = new Map();
     tiles.forEach(([left, top, w, h, href], index) => {
       const intersects = left < x + width && left + w > x && top < y + height && top + h > y;
-      if (layer === 'aerial' ? !intersects : index && (!details || !intersects)) return;
+      if (!intersects || (currentMap.version === 1 && layer !== 'aerial' && index && !details)) return;
       visible.set(String(index), [left, top, w, h, href]);
     });
     for (const image of [...group.children]) {
@@ -711,6 +721,8 @@ function updateMapDetail() {
       );
     }
   }
+  scheduleLiveLayer();
+  drawMapGuides();
 }
 
 function scheduleMapDetail() {
@@ -721,8 +733,12 @@ function scheduleMapDetail() {
   });
 }
 
-mapTab.onclick = () => selectPanel('map');
-compTab.onclick = () => selectPanel('comps');
+function openMapView(view) {
+  if (demoScenarioId) liveMapAllowed = true;
+  selectPanel(view);
+}
+mapTab.onclick = () => openMapView('map');
+compTab.onclick = () => openMapView('comps');
 function scheduleCompUpdate() {
   if (compFrame) return;
   compFrame = requestAnimationFrame(() => {
@@ -801,9 +817,13 @@ function zoomMap(factor, focusX = mapView.x + mapView.width / 2, focusY = mapVie
 
 function fitMappedSales() {
   if (!mappedPositions.length) return;
-  const xs = mappedPositions.map((point) => point[0]), ys = mappedPositions.map((point) => point[1]);
-  const left = Math.min(...xs), right = Math.max(...xs);
-  const top = Math.min(...ys), bottom = Math.max(...ys);
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const [x, y] of mappedPositions) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
   const width = Math.min(
     mapWidth,
     Math.max(minMapWidth, (right - left) * 1.2, (((bottom - top) * mapWidth) / mapHeight) * 1.2)
@@ -870,12 +890,6 @@ function activeMapExtent() {
   return points.length ? extentFor(points) : null;
 }
 
-function compSubjectLocation(addrKey) {
-  const point = projectGeocodes[addrKey];
-  const extent = activeMapExtent();
-  return extent && usablePoint(point) && insideExtent(point, extent) ? point : null;
-}
-
 function requestedCompCount() {
   return Math.min(30, Math.max(1, Math.round(compCount.valueAsNumber || 6)));
 }
@@ -929,26 +943,14 @@ function compPriorityWeights() {
   return points.map((value) => (total ? value / total : 1 / points.length));
 }
 
-function buildCompSelection(mapped) {
-  const weights = compPriorityWeights();
-  const subjKey = addressKey(subjectPostalAddress());
+function buildCompSelection(filtered) {
+  const subjectKey = addressKey(subjectPostalAddress());
+  const subjectLocation = projectGeocodes[subjectKey];
   const living = subjectNumber(livingInput.value);
-  const location = compSubjectLocation(subjKey);
-  const candidates = location
-    ? mapped.flatMap((item) => {
-        const sameSubject = subjKey && addressKey(item.sale.address) === subjKey;
-        if (sameSubject || (weights[2] > 0 && (!living || !item.sale.living))) return [];
-        return [
-          {
-            ...item,
-            distance: distanceInMiles(location, item.location),
-            age: (cutoffs[1] * dayMs - item.sale.date) / dayMs,
-            livingGap: living && item.sale.living ? Math.abs(item.sale.living - living) / living : 0
-          }
-        ];
-      })
-    : [];
-  const ranked = rankCompCandidates(candidates, weights).slice(0, requestedCompCount());
+  const selection = rankFilteredComps(filtered, {
+    subjectKey, subjectLocation, subjectLiving: living, endDate: cutoffs[1] * dayMs, weights: compPriorityWeights()
+  });
+  const ranked = selection.ranked.slice(0, requestedCompCount());
   const table = compResults.querySelector('tbody');
   table.replaceChildren();
   compResults.hidden = !ranked.length;
@@ -959,7 +961,7 @@ function buildCompSelection(mapped) {
       index + 1,
       sale.street || 'Address unavailable',
       compMoney.format(sale.price),
-      distance.toFixed(2) + ' mi',
+      distance === null ? '—' : distance.toFixed(2) + ' mi',
       filterDate.format(sale.date),
       diff,
       Math.round(score)
@@ -970,16 +972,13 @@ function buildCompSelection(mapped) {
     }
     table.append(row);
   });
-  const statusText = !location
-    ? 'Use Find Address on the Subject tab, then retrieve a map if the subject is outside the current area.'
-    : weights[2] > 0 && !living
-      ? 'Enter the subject living area to include it in the score.'
-      : ranked.length
-        ? ranked.length + ' suggested comps from ' + candidates.length.toLocaleString() + ' eligible sales'
-        : 'No eligible mapped sales match the current filters.';
-  return { ranked, subjectPoint: location ? projectLocation(location) : null, status: statusText };
+  const count = selection.ranked.length;
+  const status = ranked.length + ' suggested comps from ' + count + ' eligible sales · ' +
+    selection.located + '/' + count + ' sales with coordinates · Active factors: ' + selection.factors.join(', ') + '.';
+  const subjectPoint = usablePoint(subjectLocation) && insideExtent(subjectLocation, mapAssets.extent)
+    ? projectLocation(subjectLocation) : null;
+  return { ranked, subjectPoint, status };
 }
-
 function drawMapBase() {
   const chartColors = getChartColors(activeTheme);
   mapSvg.replaceChildren(mapNode('rect', { width: mapWidth, height: mapHeight, fill: chartColors.mapCanvas }));
@@ -988,33 +987,68 @@ function drawMapBase() {
     for (let x = 120; x < mapWidth; x += 120) grid.append(mapNode('line', { x1: x, x2: x, y1: 0, y2: mapHeight }));
     for (let y = 100; y < mapHeight; y += 100) grid.append(mapNode('line', { x1: 0, x2: mapWidth, y1: y, y2: y }));
     mapSvg.append(grid);
-    return;
   }
   const base = mapNode('g', { id: 'retrieved-base', 'pointer-events': 'none' });
   base.append(mapNode('g', { 'data-layer': mapLayer }));
-  if (mapLayer === 'aerial' && currentMap.layers.roads) base.append(mapNode('g', { 'data-layer': 'roads' }));
-  mapSvg.append(base);
+  if (mapLayer === 'aerial') base.append(mapNode('g', { 'data-layer': 'roads' }));
+  mapSvg.append(base, mapNode('g', { id: 'live-base', 'pointer-events': 'none' }),
+    mapNode('g', { id: 'map-guides', 'pointer-events': 'none' }));
   updateMapDetail();
+}
+
+function drawMapGuides() {
+  const guides = mapSvg.querySelector('#map-guides');
+  if (!guides) return;
+  guides.replaceChildren();
+  if (mapAssets.extent === blankExtent || mapSvg.querySelector('image')) return;
+  const { xmin, xmax, ymin, ymax } = mapAssets.extent;
+  const scale = mapView.width / mapWidth;
+  const northing = ymax - ((mapView.y + mapView.height / 2) / mapHeight) * (ymax - ymin);
+  const pixelsPerMile = latitudeY => 1609.344 * Math.cosh(latitudeY / 6378137) * mapWidth / (xmax - xmin);
+  const color = getChartColors(activeTheme).axis || 'currentColor';
+  const label = (x, y, value) => {
+    const text = mapNode('text', { x, y, fill: color, 'font-size': 18 * scale });
+    text.textContent = value;
+    guides.append(text);
+  };
+  const subject = projectGeocodes[addressKey(subjectPostalAddress())];
+  if (usablePoint(subject) && insideExtent(subject, mapAssets.extent)) {
+    const [cx, cy] = projectLocation(subject);
+    for (const miles of [0.5, 1, 2]) {
+      const r = pixelsPerMile(mercator(subject)[1]) * miles;
+      guides.append(mapNode('circle', { cx, cy, r, fill: 'none', stroke: color, opacity: 0.55,
+        'stroke-width': scale, 'stroke-dasharray': (6 * scale) + ' ' + (4 * scale) }));
+      label(cx + 3 * scale, cy - r - 3 * scale, miles + ' mi');
+    }
+  }
+  const x = mapView.x + 22 * scale, y = mapView.y + mapView.height - 22 * scale;
+  const targetMiles = 150 * scale / pixelsPerMile(northing);
+  const decade = 10 ** Math.floor(Math.log10(targetMiles));
+  const miles = (targetMiles / decade >= 5 ? 5 : targetMiles / decade >= 2 ? 2 : 1) * decade;
+  const w = miles * pixelsPerMile(northing);
+  guides.append(mapNode('path', { d: 'M' + x + ' ' + y + 'h' + w, stroke: color, 'stroke-width': 3 * scale }));
+  label(x, y - 6 * scale, Number(miles.toPrecision(2)) + ' mi');
+  label(x, mapView.y + 30 * scale, '↑ N');
 }
 
 function drawCompResults() {
   const pins = mapSvg.querySelector('#comp-pins');
   if (!pins) return;
   const chartColors = getChartColors(activeTheme);
-  const comp = buildCompSelection(compMappedSales);
-  mappedPositions = comp.ranked.map((item) => item.position);
+  const comp = buildCompSelection(compFilteredSales);
+  mappedPositions = comp.ranked.flatMap((item) => item.position ? [item.position] : []);
   if (comp.subjectPoint) mappedPositions.push(comp.subjectPoint);
   fitMapButton.disabled = !mappedPositions.length;
   document.querySelector('#map-summary').textContent = comp.status;
   pins.replaceChildren();
   comp.ranked.forEach((item, index) =>
-    drawCompPin(
+    item.position && drawCompPin(
       pins,
       item.position,
       String(index + 1),
       chartColors.compPin,
       chartColors.compPinText,
-      'Comparable ' + (index + 1) + ' · ' + item.sale.street
+      'Comparable ' + (index + 1) + ' · ' + item.sale.street + (item.sale.locationSource ? ' · ' + item.sale.locationSource : '')
     )
   );
   if (comp.subjectPoint) {
@@ -1022,7 +1056,7 @@ function drawCompResults() {
   }
 }
 
-function drawCompMap(mapped) {
+function drawCompMap(mapped, filtered) {
   let dots = mapSvg.querySelector('#comp-background-sales');
   const chartColors = getChartColors(activeTheme);
   if (!dots || compSceneLayer !== mapLayer) {
@@ -1033,17 +1067,12 @@ function drawCompMap(mapped) {
     mapSvg.setAttribute('aria-label', 'Map of filtered sales, the subject, and ranked comparable sales');
     updateMapView();
   }
-  compMappedSales = mapped;
-  dots.replaceChildren(
-    ...mapped.map(({ position }) =>
-      mapNode('circle', {
-        cx: position[0],
-        cy: position[1],
-        r: 5.5,
-        class: 'map-sale-dot'
-      })
-    )
-  );
+  compFilteredSales = filtered;
+  const fragment = document.createDocumentFragment();
+  for (const { position } of mapped) {
+    fragment.append(mapNode('circle', { cx: position[0], cy: position[1], r: 5.5, class: 'map-sale-dot' }));
+  }
+  dots.replaceChildren(fragment);
   drawCompResults();
 }
 
@@ -1082,7 +1111,7 @@ function drawMarketMap() {
         })) + (selected.suffix || '');
   const market = sales.filter((sale) => passesDateCutoffs(sale) && sale.price >= cutoffs[2] && sale.price <= cutoffs[3]);
   const mapped = market.flatMap((sale) => {
-    const location = Object.hasOwn(mapAssets.locations, sale.listing) ? mapAssets.locations[sale.listing] : null;
+    const location = Object.hasOwn(mapAssets.locations, sale.rowId) ? mapAssets.locations[sale.rowId] : null;
     return location ? [{ sale, location, position: projectLocation(location), value: selected.value(sale) }] : [];
   });
   const legend = document.querySelector('#map-legend');
@@ -1093,7 +1122,8 @@ function drawMarketMap() {
     legend.before(mapToolbar);
   }
   if (compMode) {
-    drawCompMap(mapped);
+    const placements = new Map(mapped.map(item => [item.sale.rowId, item]));
+    drawCompMap(mapped, market.map(sale => placements.get(sale.rowId) ?? { sale, location: null, position: null }));
     return;
   }
   mappedPositions = mapped.map((item) => item.position);
@@ -1162,8 +1192,9 @@ function drawMarketMap() {
     tooltip.textContent = [
       sale.street || 'Street address unavailable',
       selected.label + ': ' + (Number.isFinite(value) ? formatValue(value) : 'Unavailable'),
-      'Closed ' + filterDate.format(sale.date)
-    ].join('\n');
+      'Closed ' + filterDate.format(sale.date),
+      sale.locationSource
+    ].filter(Boolean).join('\n');
     dot.append(tooltip);
     mapSvg.append(dot);
   }
@@ -1179,8 +1210,8 @@ const pageHelp = {
   import: {
     title: 'Import',
     topics: [
-      ['Load sales', 'Use Choose File with any MLS CSV export (Status, Sale Date, and Sale Price are required; Living Area, Lot Size, Year Built, DOM, Original List Price, and Latitude/Longitude are optional), or click Load Sample Market to explore a synthetic demo immediately.'],
-      ['Prepare the map', 'Retrieve Maps needs internet. It uses Latitude/Longitude from your CSV when available and downloads U.S. USGS Streets, NAIP Aerial, and Census road overlays. Open Saved Map loads a previously saved map offline.'],
+      ['Load sales', 'Choose or drop a CSV, TSV or text file, or paste a table. Map sale date and price, select closed statuses or confirm that all rows are closed, then check the parsed preview.'],
+      ['Prepare the map', 'CSV coordinates plot offline. Export missing addresses for Census batch geocoding, or locate addresses by ZIP using county GIS. Load U.S. Basemap adds imagery to the current map.'],
       ['Save your work', 'Save Project bundles your CSV, subject, filters, and loaded map into one .market-project.json file so you can reopen it offline anytime.']
     ]
   },
@@ -1188,7 +1219,7 @@ const pageHelp = {
     title: 'Subject',
     topics: [
       ['Define the competitive segment', 'Enter living area, lot size, or both. In Trends, use the Competitive Segment sliders to set asymmetric lower and upper bounds around each measurement.'],
-      ['Locate the subject', 'Enter a street address and select Find Address. MarketsLab searches imported sales, public county GIS (where available), and OpenStreetMap Nominatim nationwide.'],
+      ['Locate the subject', 'Find Address checks local sales and matching county GIS. The separate Search OpenStreetMap action sends the entered address online for a nationwide lookup.'],
       ['Set a reference price', 'Use the optional reference price to place a subject marker on the Sale Price and Sale Price/SF distribution charts.']
     ]
   },
@@ -1211,7 +1242,7 @@ const pageHelp = {
   map: {
     title: 'Map',
     topics: [
-      ['Prepare the map', 'Use Retrieve Maps on Import while online, or Open Saved Map / Open Project offline.'],
+      ['Prepare the map', 'Load U.S. Basemap requests only the visible USGS tiles and, in Aerial view, one Census road overlay. Save Offline Map Pack keeps imagery for the loaded view (64 images or 6 MB maximum).'],
       ['Read the sales', 'Color closed sales by price, $/SF, lot size, year built, living area, DOM, or sale-to-original-list ratio in five quintile bands.'],
       ['Navigate', 'Drag to pan, scroll to zoom, and use the upper-right controls to toggle Streets vs. Aerial with streets or fit all visible sales.']
     ]
@@ -1219,7 +1250,7 @@ const pageHelp = {
   comps: {
     title: 'Comp Suggester',
     topics: [
-      ['Start with a located subject', 'Use Find Address on Subject and load a map covering the subject and sales. Enter living area to include size similarity in ranking.'],
+      ['Choose comparison factors', 'Recency works without coordinates. Living area and distance contribute when comparable measurements are available for the subject and eligible sales. See coverage and active factors below the map.'],
       ['Set the priorities', 'Choose how many comps to shortlist and weight Distance, Recency, and Living Area with the priority sliders.'],
       ['Review the shortlist', 'The S pin marks the subject and numbered pins correspond to the ranked table below the map.']
     ]
@@ -1253,8 +1284,8 @@ const walkthroughSteps = [
     title: 'Import your sales (or load the sample)',
     tab: importTab,
     actions: [
-      'Click Load Sample Market to try MarketsLab immediately, or select Choose File to import your own MLS CSV.',
-      'Check the sale date range, status breakdown, and data warnings. Trends analyze closed MLS sales with a valid date and price.'
+      'Click Open Demo to try MarketsLab immediately, or select Choose File to import your own MLS CSV.',
+      'Check the sale date range, status breakdown, and data warnings. Trends use the selected closed statuses and require a valid date and price.'
     ]
   },
   {
@@ -1311,7 +1342,7 @@ let walkthroughStep = 0;
 function goToWalkthroughTab() {
   const { tab } = walkthroughSteps[walkthroughStep];
   if (tab.disabled) {
-    walkthroughStatus.textContent = 'Import a CSV or click Load Sample Market to open ' + tab.textContent.trim() + '.';
+    walkthroughStatus.textContent = 'Import a CSV or click Open Demo to open ' + tab.textContent.trim() + '.';
     return;
   }
   walkthroughStatus.textContent = '';
@@ -1366,6 +1397,7 @@ function selectPanel(view) {
   pageHelpButton.setAttribute('aria-label', 'Help for ' + (pageHelp[view] ?? pageHelp.import).title);
   mapLayerControl.open = false;
   const hasMap = view === 'map' || view === 'comps';
+  if (!hasMap) cancelLiveRequest(true);
   sharedFilters.hidden = !sales.length || !['trend', 'shape', 'map', 'comps'].includes(view);
   if (!sharedFilters.hidden) syncSharedFilterControls();
   saveChartState();
@@ -1451,6 +1483,10 @@ function trendMeasure(eligible, ranges, perSF) {
 
 function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubject, ranges) {
   targetPlot.replaceChildren();
+  exhibitSnapshots.delete(targetPlot.id);
+  const actions = targetPlot.closest('article').querySelector('.chart-actions');
+  for (const button of actions.querySelectorAll('button')) button.disabled = true;
+  actions.querySelector('[role="status"]').textContent = '';
   caption.textContent = '';
   const saleCount = summary.parentElement.querySelector('.trend-sale-count');
   saleCount.textContent = '';
@@ -1490,6 +1526,18 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
     return;
   }
   const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  actions.querySelector('[data-chart-png]').disabled = !points.length;
+  if (models.some((series) => series.fit)) {
+    const measure = perSF ? 'sale price per SF' : 'sale price';
+    const dateRange = 'sale dates ' + filterDate.format(firstDay * dayMs) + '–' + filterDate.format(lastDay * dayMs);
+    const filters = measureFilters(dateRange, measure, lowPrice, highPrice, segmentView ? subjectCriteria() : []);
+    exhibitSnapshots.set(targetPlot.id, {
+      points, count: points.length, market: segmentView ? 'competitive segment' : 'market area',
+      measure, filters, models, perSF, unit: unit.value
+    });
+    actions.querySelector('[data-exhibit]').disabled = false;
+    actions.querySelector('[data-narrative]').disabled = false;
+  }
   summary.textContent = points.length ? '' : 'No sales match these filters.';
   const notes = [];
   for (const series of models) {
@@ -1499,20 +1547,10 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
     const fit = series.fit;
     if (!fit) {
       label.textContent = series.label + ' needs ' + (series.order + 1) + ' distinct dates';
-    } else if (series.order > 1) {
-      label.textContent = series.label;
     } else {
-      const months = (fit.last - fit.first) / ((dayMs * 365.2425) / 12);
-      const monthly = fit.change / months;
-      const sign = monthly < 0 ? '−' : '+';
-      const value =
-        unit.value === 'dollars'
-          ? sign + currency.format(Math.abs(monthly))
-          : fit.start > 0
-            ? sign + ((Math.abs(monthly) / fit.start) * 100).toFixed(2) + '%'
-            : '';
-      label.textContent =
-        series.label + ' ' + (value ? value + (perSF && unit.value === 'dollars' ? '/SF' : '') + '/mo' : 'percentage unavailable');
+      const { monthly, period } = fittedRates(fit, unit.value, perSF);
+      label.textContent = series.label + ' · ' + (monthly ? monthly + '/mo avg. · ' + period + ' over period' : 'percentage unavailable') +
+        ' · R² ' + (fit.rSquared === null ? '—' : fit.rSquared.toFixed(3));
       if (unit.value === 'percent' && fit.start > 0) {
         notes.push(series.label + ' baseline: ' + currency.format(fit.start) + (perSF ? '/SF' : '') + ' on ' + filterDate.format(fit.first) + '.');
       }
@@ -1521,7 +1559,7 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
   }
   if (perSF && eligible.length > measuredCount) notes.push(eligible.length - measuredCount + ' sales lack usable living area.');
   notes.push('Range: ' + currency.format(lowPrice) + '–' + currency.format(highPrice) + (perSF ? ' per SF.' : '.'));
-  caption.textContent = [...notes, 'Sold Off MLS is excluded.'].join(' ');
+  caption.textContent = [...notes, excludedStatusCaption()].join(' ');
   const chartFirst = firstDay * dayMs;
   const chartLast = Math.max(lastDay * dayMs, chartFirst + dayMs);
   const min = lowPrice;
@@ -1563,11 +1601,11 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
   for (const series of models) {
     const fit = series.fit;
     if (!fit) continue;
-    const sampleCount = fit.predict ? 161 : 2;
+    const sampleCount = series.order > 1 ? 161 : 2;
     const coordinates = Array.from({ length: sampleCount }, (_, index) => {
       const fraction = index / (sampleCount - 1);
       const date = fit.first + (fit.last - fit.first) * fraction;
-      const price = fit.predict ? fit.predict(date) : fit.start + fit.change * fraction;
+      const price = fit.predict(date);
       return x(date) + ',' + y(price);
     });
     mark('polyline', {
@@ -1651,6 +1689,22 @@ function drawVerificationScatter(svg, rows, models) {
   }
 }
 
+function measureFilters(dateRange, label, lowPrice, highPrice, criteria) {
+  const filters = [dateRange, label + ' ' + verificationCurrency.format(lowPrice) + '–' + verificationCurrency.format(highPrice)];
+  const area = (number) => number.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  for (const { field, value, low, high } of criteria) {
+    filters.push((field === 'living' ? 'Living area ' : 'Lot size ') +
+      area(value * (1 + low / 100)) + '–' + area(value * (1 + high / 100)) + ' SF');
+  }
+  return filters;
+}
+
+function verificationRows(points) {
+  const sorted = points.map(({ date, price }) => ({ date, price })).sort((a, b) => a.date - b.date);
+  const first = sorted[0]?.date;
+  return sorted.map((row) => ({ ...row, days: (row.date - first) / dayMs }));
+}
+
 function renderTrendVerification() {
   const { markets, marketIndex, measureIndex, models, dateRange } = verificationSnapshot;
   const { market, criteria, measures } = markets[marketIndex];
@@ -1660,13 +1714,7 @@ function renderTrendVerification() {
   verificationMarketButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === marketIndex)));
   verificationMeasureButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === measureIndex)));
   verificationDialog.querySelector('#trend-verification-title').textContent = market + ' · Trend Verification';
-  const filters = [dateRange, label + ' ' + verificationCurrency.format(lowPrice) + '–' + verificationCurrency.format(highPrice)];
-  for (const { field, value, low, high } of criteria) {
-    const area = (number) => number.toLocaleString('en-US', { maximumFractionDigits: 2 });
-    filters.push(
-      (field === 'living' ? 'Living area ' : 'Lot size ') + area(value * (1 + low / 100)) + '–' + area(value * (1 + high / 100)) + ' SF'
-    );
-  }
+  const filters = measureFilters(dateRange, label, lowPrice, highPrice, criteria);
   verificationDialog.querySelector('#verification-filters').textContent = filters.join(' · ');
   const empty = verificationDialog.querySelector('#verification-empty');
   empty.hidden = rows.length > 0;
@@ -1704,20 +1752,20 @@ function renderTrendVerification() {
       const fit = m.fit;
       const metrics = document.createElement('dl');
       const values = [['Fitted starting value', verificationCurrency.format(fit.start)]];
-      if (m.order === 1) {
-        values.push(
-          ['Daily slope', verificationCurrency.format(fit.daily)],
-          ['Monthly change ($)', verificationCurrency.format(fit.monthly)],
-          ['Monthly change (%)', fit.start > 0 ? verificationPercent.format(fit.monthly / fit.start) : '—']
-        );
-      }
+      if (m.order === 1) values.push(['Daily slope (95% CI)', verificationCurrency.format(fit.daily) +
+        (fit.slopeCI95 ? ' (' + fit.slopeCI95.map((v) => verificationCurrency.format(v)).join(' to ') + ')' : ' (interval unavailable)')]);
+      values.push(
+        ['Net period change ($)', verificationCurrency.format(fit.daily * rows.at(-1).days)],
+        ['Average monthly change ($)', verificationCurrency.format(fit.monthly)],
+        ['Average monthly change (%)', fit.start > 0 ? verificationPercent.format(fit.monthly / fit.start) : '—']
+      );
       values.push(['R²', fit.rSquared === null ? '—' : fit.rSquared.toFixed(4)]);
       for (const [metricKey, value] of values) {
         const term = document.createElement('dt');
         const detail = document.createElement('dd');
         term.textContent = metricKey;
         detail.textContent = value;
-        if (metricKey === 'Monthly change (%)') detail.className = 'verification-rate';
+        if (metricKey === 'Average monthly change (%)') detail.className = 'verification-rate';
         metrics.append(term, detail);
       }
       group.append(metrics);
@@ -1749,9 +1797,7 @@ function openTrendVerification() {
     if (needsSubject) continue;
     const measures = [false, true].map((perSF) => {
       const { points, lowPrice, highPrice } = trendMeasure(eligible, ranges, perSF);
-      const sorted = points.map(({ date, price }) => ({ date, price })).sort((a, b) => a.date - b.date);
-      const startDate = sorted[0]?.date;
-      const rows = sorted.map((row) => ({ ...row, days: (row.date - startDate) / dayMs }));
+      const rows = verificationRows(points);
       return { rows, lowPrice, highPrice };
     });
     markets.push({ market: competitive ? 'Competitive Segment' : 'Market Area', criteria: competitive ? criteria : [], measures });
@@ -1771,6 +1817,89 @@ function openTrendVerification() {
 }
 
 document.querySelector('#verify-trends').onclick = openTrendVerification;
+
+function exhibitNarrative(snapshot) {
+  return [marketNarrative(snapshot), excludedStatusCaption()].filter(Boolean).join(' ');
+}
+
+for (const button of document.querySelectorAll('[data-exhibit]')) {
+  button.onclick = () => {
+    drawTrend();
+    const id = button.dataset.exhibit;
+    const snapshot = exhibitSnapshots.get(id);
+    if (!snapshot) return;
+    const rows = verificationRows(snapshot.points);
+    const verified = snapshot.models.filter(({ fit }) => fit).every(({ fit, order }) =>
+      trendFitsAgree(fit, verificationFit(rows, order), order));
+    if (!verified) {
+      button.parentElement.querySelector('[role="status"]').textContent = 'Solver results differ. Open Verify Trends to inspect the fit.';
+      return;
+    }
+    const svg = document.getElementById(id);
+    const chart = svg.cloneNode(true);
+    chart.removeAttribute('id');
+    chart.querySelectorAll('title').forEach((title) => title.remove());
+    const clip = chart.querySelector('clipPath');
+    if (clip) {
+      clip.id = 'exhibit-fit-clip';
+      chart.querySelectorAll('[clip-path]').forEach((line) => line.setAttribute('clip-path', 'url(#exhibit-fit-clip)'));
+    }
+    document.querySelector('#exhibit-project').textContent = currentProjectName();
+    document.querySelector('#exhibit-measure').textContent = svg.getAttribute('aria-label');
+    document.querySelector('#exhibit-chart').replaceChildren(chart);
+    document.querySelector('#exhibit-models').textContent = snapshot.models.filter(({ fit }) => fit)
+      .map(({ label, order }) => label + (order === 1 ? ' (solid line)' : ' (dashed line)')).join(' · ');
+    document.querySelector('#exhibit-narrative').textContent = exhibitNarrative(snapshot);
+    document.querySelector('#exhibit-verification').textContent = 'Verified by two independent solvers (Gram-Schmidt QR & Householder).';
+    document.body.classList.add('printing-exhibit');
+    window.print();
+  };
+}
+window.addEventListener('afterprint', () => {
+  document.body.classList.remove('printing-exhibit');
+  document.querySelector('#exhibit-chart').replaceChildren();
+});
+
+for (const button of document.querySelectorAll('[data-narrative]')) {
+  button.onclick = async () => {
+    drawTrend();
+    const snapshot = exhibitSnapshots.get(button.dataset.narrative);
+    if (!snapshot) return;
+    const narrative = exhibitNarrative(snapshot);
+    try {
+      await navigator.clipboard.writeText(narrative);
+      button.parentElement.querySelector('[role="status"]').textContent = 'Narrative copied.';
+    } catch {
+      const field = document.querySelector('#narrative-text');
+      field.value = narrative;
+      document.querySelector('#narrative-dialog').showModal();
+      field.select();
+    }
+  };
+}
+
+for (const button of document.querySelectorAll('[data-chart-png]')) {
+  button.onclick = async () => {
+    const output = button.parentElement.querySelector('[role="status"]');
+    output.textContent = 'Preparing PNG…';
+    const id = button.dataset.chartPng;
+    const png = chartPng(document.getElementById(id));
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        // Start the write within the click gesture, including on browsers that expire it at the first await.
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+          output.textContent = 'PNG copied.';
+          return;
+        } catch { /* The browser can still save the same image when clipboard access is denied. */ }
+      }
+      triggerDownload(await png, id + '.png');
+      output.textContent = 'Clipboard unavailable. PNG downloaded.';
+    } catch (error) {
+      output.textContent = 'PNG export failed. ' + error.message;
+    }
+  };
+}
 verificationMarketButtons.forEach((button, index) => {
   button.onclick = () => {
     verificationSnapshot.marketIndex = index;
@@ -1792,13 +1921,19 @@ function displayImportDate(isoDate) {
   return month + '/' + day + '/' + year;
 }
 
+let excludedImportStatuses = [];
+function excludedStatusCaption() {
+  return excludedImportStatuses.length ? 'Excluded statuses: ' + excludedImportStatuses.join(', ') + '.' : 'No status groups excluded.';
+}
+
 function showReport(result) {
+  excludedImportStatuses = result.excludedStatuses;
   sales = result.closedSales;
   resetBounds();
-  trendTab.disabled = false;
-  shapeTab.disabled = false;
-  mapTab.disabled = false;
-  compTab.disabled = false;
+  trendTab.disabled = !sales.length;
+  shapeTab.disabled = !sales.length;
+  mapTab.disabled = !sales.length;
+  compTab.disabled = !sales.length;
   const details = document.querySelector('#report');
   details.replaceChildren();
   function add(parent, tag, text, className) {
@@ -1846,11 +1981,37 @@ const mapProgress = document.querySelector('#map-progress');
 const blankExtent = { xmin: 0, ymin: 0, xmax: 1440, ymax: 900 };
 let currentMap = null;
 
-const baseSources = {
-  streets: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/export',
-  roads: 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/export'
-};
+const liveMapButton = document.querySelector('#load-us-basemap');
+const saveViewportMap = document.querySelector('#save-viewport-map');
+saveViewportMap.onclick = () => mapSave.click();
+const liveMapStatus = document.querySelector('#live-map-status');
+let liveMapAllowed = false;
+let liveMapTimer;
+let liveMapRequest;
+let liveMapKey = '';
+let livePlan = [];
+let liveImages = new Map();
 
+function resetLiveMap() {
+  liveMapAllowed = false;
+  cancelLiveRequest();
+  liveImages = new Map();
+  liveMapStatus.textContent = '';
+}
+
+function cancelLiveRequest(keepLoadedView = false) {
+  clearTimeout(liveMapTimer);
+  liveMapRequest?.abort();
+  liveMapRequest = null;
+  liveMapKey = '';
+  if (!keepLoadedView) livePlan = [];
+}
+
+function resetMapForImport() {
+  resetLiveMap();
+  const hasLocations = sales.some(sale => usablePoint(sale.location ?? projectGeocodes[addressKey(sale.address)]));
+  useMapFile(hasLocations ? currentMap : null);
+}
 async function countyMatches(source, zips, needed) {
   const relevantZips = zips.filter((zip) => source.zipPrefixes.some((p) => zip.startsWith(p)));
   const matches = new Map();
@@ -1862,7 +2023,7 @@ async function countyMatches(source, zips, needed) {
       .map((zip) => source.zipField + " LIKE '" + prefix + zip + "%'")
       .join(' OR ');
     const pageSize = source.name === 'Napa' ? 1000 : 2000;
-    for (let offset = 0; ; offset += pageSize) {
+    for (let offset = 0; offset !== null;) {
       const query = new URLSearchParams({
         f: 'json',
         where,
@@ -1881,13 +2042,12 @@ async function countyMatches(source, zips, needed) {
         const [street, zip] = source.address(feature.attributes);
         let addrKey = addressKey(street, zip);
         const unitNum = String(feature.attributes.Unit ?? '').trim();
-        if (unitNum && !addrKey.includes('#') && !addrKey.endsWith('#' + streetKey(unitNum))) {
+        if (unitNum && !addrKey.includes('#')) {
           addrKey = addressKey(street + ' #' + unitNum, zip);
         }
         if (needed.has(addrKey)) putMatch(matches, addrKey, [feature.geometry?.x, feature.geometry?.y]);
       }
-      if (!data.exceededTransferLimit && data.features.length < pageSize) break;
-      if (!data.features.length) throw new Error('Incomplete address results');
+      offset = nextFeatureOffset(offset, data.features.length, pageSize, data.exceededTransferLimit);
     }
   }
   return matches;
@@ -1902,115 +2062,94 @@ function encodeImage(blob) {
   });
 }
 
-async function retrieveTile(layer, extent, x, y, width, height, pixels) {
-  const dx = (extent.xmax - extent.xmin) / mapWidth;
-  const dy = (extent.ymax - extent.ymin) / mapHeight;
-  const bounds = [extent.xmin + x * dx, extent.ymax - (y + height) * dy, extent.xmin + (x + width) * dx, extent.ymax - y * dy];
-  const overlay = layer === 'roads';
-  const query = new URLSearchParams({
-    bbox: bounds.join(','),
-    bboxSR: '3857',
-    imageSR: '3857',
-    f: 'image',
-    size: pixels + ',' + Math.round((pixels * height) / width),
-    format: overlay ? 'png32' : 'jpg',
-    ...(overlay ? { transparent: 'true', layers: 'show:2,6,8' } : {})
-  });
-  const response = await fetch(baseSources[layer] + '?' + query, { signal: createTimeoutSignal(null, 45000) });
-  if (!response.ok) throw new Error(layer + ' returned HTTP ' + response.status);
-  const blob = await response.blob();
-  if (!/^image\/(jpeg|png)$/i.test(blob.type) || !blob.size) throw new Error(layer + ' did not return an image');
-  return [x, y, width, height, await encodeImage(blob)];
+function refreshLiveLayer() {
+  const group = mapSvg.querySelector('#live-base');
+  if (!group) return;
+  const ready = livePlan.filter(image => liveImages.has(image.url));
+  // Keep older pack imagery underneath the requested layer until live tiles arrive.
+  const previous = new Map([...group.children].map(image => [image.dataset.key, image]));
+  for (const { layer, url, rect: [x, y, width, height] } of ready) {
+    if (previous.delete(url)) continue;
+    const node = mapNode('image', { x, y, width, height, href: liveImages.get(url).href,
+      'data-key': url, class: layer === 'roads' ? '' : layer + '-tone', preserveAspectRatio: 'none' });
+    if (layer === 'roads') group.append(node);
+    else group.insertBefore(node, group.querySelector('[data-overlay]'));
+    if (layer === 'roads') node.dataset.overlay = 'true';
+  }
+  for (const old of previous.values()) old.remove();
+  const hasImages = Boolean(mapSvg.querySelector('image'));
+  if (hasImages) mapSvg.querySelector('#map-guides')?.replaceChildren();
+  const png = document.querySelector('#copy-map-png');
+  if (png) png.disabled = !hasImages;
+  saveViewportMap.disabled = mapSave.disabled = mapTask || projectTask || (!currentMap && !ready.some(image => image.layer !== 'roads'));
 }
 
-async function retrieveAerialTiles(extent) {
-  const world = 40075016.68557849;
-  let zoom = 16;
-  let span, left, right, top, bottom;
-  do {
-    span = world / 2 ** zoom;
-    left = Math.floor((extent.xmin + world / 2) / span);
-    right = Math.ceil((extent.xmax + world / 2) / span) - 1;
-    top = Math.floor((world / 2 - extent.ymax) / span);
-    bottom = Math.ceil((world / 2 - extent.ymin) / span) - 1;
-    if ((right - left + 1) * (bottom - top + 1) <= 64) break;
-    zoom--;
-  } while (zoom >= 0);
-  const dx = mapWidth / (extent.xmax - extent.xmin);
-  const dy = mapHeight / (extent.ymax - extent.ymin);
-  const tiles = [];
-  const jobs = [];
-  for (let row = top; row <= bottom; row++) {
-    for (let col = left; col <= right; col++) jobs.push([row, col]);
-  }
-  const limit = 2 ** zoom;
-  const source = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/';
-  for (let start = 0; start < jobs.length; start += 8) {
-    const results = await Promise.allSettled(
-      jobs.slice(start, start + 8).map(async ([row, col]) => {
-        const wrappedCol = ((col % limit) + limit) % limit;
-        const response = await fetch(source + [zoom, row, wrappedCol].join('/'), { signal: createTimeoutSignal(null, 18000) });
-        if (!response.ok) throw new Error('Aerial tile returned HTTP ' + response.status);
+async function fetchLiveImages(plan, controller) {
+  const pending = plan.filter(image => !liveImages.has(image.url));
+  let failed = 0;
+  for (let start = 0; start < pending.length; start += 6) {
+    if (controller.signal.aborted) return;
+    await Promise.all(pending.slice(start, start + 6).map(async image => {
+      try {
+        const response = await fetch(image.url, { signal: createTimeoutSignal(controller.signal, 18000), credentials: 'omit' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
         const blob = await response.blob();
-        if (!/^image\/(jpeg|png)$/i.test(blob.type) || !blob.size) throw new Error('Aerial tile was not an image');
-        return [
-          (col * span - world / 2 - extent.xmin) * dx,
-          (extent.ymax - world / 2 + row * span) * dy,
-          span * dx,
-          span * dy,
-          await encodeImage(blob)
-        ];
-      })
-    );
-    for (const result of results) if (result.status === 'fulfilled') tiles.push(result.value);
+        if (!/^image\/(jpeg|png)$/i.test(blob.type) || !blob.size || blob.size > mapPackBytes) throw new Error('Invalid tile');
+        const href = await encodeImage(blob);
+        if (controller.signal.aborted) return;
+        liveImages.set(image.url, { href, bytes: blob.size });
+      } catch {
+        failed++;
+      }
+    }));
+    if (controller.signal.aborted) return;
+    refreshLiveLayer();
   }
-  if (!tiles.length) throw new Error('No aerial tiles could be downloaded');
-  return { tiles, complete: tiles.length === jobs.length };
+  const visible = new Set(plan.map(image => image.url));
+  for (const url of liveImages.keys()) {
+    if (liveImages.size <= mapPackTiles) break;
+    if (!visible.has(url)) liveImages.delete(url);
+  }
+  const loaded = plan.length - failed;
+  liveMapStatus.textContent = loaded + '/' + plan.length + ' map images loaded.' +
+    (failed ? ' Missing imagery is offline or unavailable. Plotted sales remain visible.' : '');
 }
 
-async function retrieveBasemaps(extent) {
-  const layers = {};
-  const failed = [];
-  const kinds = ['streets', 'roads', 'aerial'];
-  const overview = await Promise.allSettled(
-    kinds.map((kind) => (kind === 'aerial' ? retrieveAerialTiles(extent) : retrieveTile(kind, extent, 0, 0, mapWidth, mapHeight, 1440)))
-  );
-  const halfWidth = mapWidth / 2, halfHeight = mapHeight / 2;
-  for (const [i, result] of overview.entries()) {
-    const layer = kinds[i];
-    if (result.status === 'rejected') {
-      failed.push(layer + ' (' + result.reason.message + ')');
-    } else if (layer === 'aerial') {
-      layers.aerial = result.value.tiles;
-      if (!result.value.complete) failed.push('some aerial tiles');
-    } else {
-      layers[layer] = [result.value];
-    }
+function scheduleLiveLayer() {
+  const active = liveMapAllowed || (demoScenarioId && location.protocol !== 'file:');
+  liveMapButton.disabled = mapAssets.extent === blankExtent || mapTask;
+  if (!active || mapAssets.extent === blankExtent || !['map', 'comps'].includes(preferredView)) {
+    if (liveMapKey) cancelLiveRequest();
+    refreshLiveLayer();
+    return;
   }
-  if (!layers.streets) throw new Error('Street map unavailable. ' + failed.join(', '));
-  const regions = [
-    [0, 0],
-    [halfWidth, 0],
-    [0, halfHeight],
-    [halfWidth, halfHeight]
-  ];
-  for (const kind of ['streets', 'roads'].filter((k) => layers[k])) {
-    const details = await Promise.allSettled(regions.map(([x, y]) => retrieveTile(kind, extent, x, y, halfWidth, halfHeight, 1440)));
-    for (const detail of details) {
-      if (detail.status === 'fulfilled') layers[kind].push(detail.value);
-    }
-    if (details.some((result) => result.status === 'rejected')) failed.push(kind + ' close-up coverage');
+  const key = [mapLayer, mapAssets.extent.xmin, mapAssets.extent.ymin, mapAssets.extent.xmax,
+    mapAssets.extent.ymax, mapView.x, mapView.y, mapView.width].join('|');
+  if (key !== liveMapKey) {
+    cancelLiveRequest();
+    liveMapKey = key;
+    livePlan = visibleMapImages(mapAssets.extent, mapView, mapLayer);
+    const controller = new AbortController();
+    liveMapRequest = controller;
+    const plan = livePlan;
+    liveMapTimer = setTimeout(() => fetchLiveImages(plan, controller), 180);
   }
-  return { layers, failed };
+  refreshLiveLayer();
 }
 
+liveMapButton.onclick = () => {
+  liveMapAllowed = true;
+  liveMapKey = '';
+  liveMapStatus.textContent = 'Loading this viewport…';
+  scheduleLiveLayer();
+};
 function mapPlacements() {
   const locations = Object.create(null);
   const extent = activeMapExtent();
   if (extent) {
     for (const sale of sales) {
       const location = sale.location ?? projectGeocodes[addressKey(sale.address)];
-      if (usablePoint(location) && insideExtent(location, extent)) locations[sale.listing] = location;
+      if (usablePoint(location) && insideExtent(location, extent)) locations[sale.rowId] = location;
     }
   }
   return locations;
@@ -2021,26 +2160,27 @@ function updateMapFileControls(busy = mapTask) {
   const locked = restoringProject || projectTask || mapTask;
   mapRetrieve.disabled = locked || !sales.length;
   mapOpen.disabled = locked;
-  mapSave.disabled = locked || !currentMap;
+  saveViewportMap.disabled = mapSave.disabled = locked || (!currentMap && !livePlan.some(image => image.layer !== 'roads' && liveImages.has(image.url)));
   mapProgress.hidden = !mapTask;
   updateProjectControls();
 }
 
 function useMapFile(pack) {
-  const changed = pack !== currentMap;
-  if (changed && pack) {
-    for (const [addrKey, point] of Object.entries(pack.matches || {})) {
-      if (/^(?:\d{5}|addr)\|/.test(addrKey) && usablePoint(point)) projectGeocodes[addrKey] = point;
-    }
+  if (pack && pack !== currentMap) {
+    const addresses = [subjectPostalAddress(), ...sales.map(sale => sale.address)];
+    Object.assign(projectGeocodes, restoreProjectGeocodes(pack.matches, addresses));
   }
+  const salePoints = sales.map(sale => sale.location ?? projectGeocodes[addressKey(sale.address)]).filter(usablePoint);
+  if (pack && !mapCoversPoints(pack.extent, salePoints)) pack = null;
+  const changed = pack !== currentMap;
   if (changed) currentMap = pack ? { ...pack, matches: {} } : null;
   mapAssets.extent = activeMapExtent() ?? blankExtent;
   mapAssets.locations = mapPlacements();
   compSceneLayer = undefined;
   for (const option of mapLayerOptions) {
-    option.disabled = option.dataset.layer === 'aerial' && !pack?.layers.aerial;
+    option.disabled = false;
   }
-  if (!pack?.layers[mapLayer]) setMapLayer('streets');
+  if (pack && !pack.layers[mapLayer]) setMapLayer(pack.layers.streets ? 'streets' : 'aerial');
   setMapView(0, 0, mapWidth);
   updateMapFileControls();
   if (['map', 'comps'].includes(preferredView)) {
@@ -2091,7 +2231,7 @@ async function retrieveMaps() {
     const points = sales.map((sale) => sale.location ?? matches.get(addressKey(sale.address))).filter(usablePoint);
     if (!points.length) {
       throw new Error(
-        'No closed sales could be located. Include Latitude and Longitude columns in your MLS CSV export so MarketsLab can map any region.' +
+        'No closed sales could be located. Use the U.S. Census batch panel or import latitude and longitude.' +
           (warnings.length ? ' ' + warnings.join('; ') : '')
       );
     }
@@ -2100,20 +2240,12 @@ async function retrieveMaps() {
       Object.fromEntries([...matches].filter(([, point]) => usablePoint(point)))
     );
     writeProjectDraft();
-    if (usablePoint(matches.get(subject))) points.push(matches.get(subject));
-    const canReuse = currentMap?.layers.aerial && points.every((point) => insideExtent(point, currentMap.extent));
-    const extent = canReuse ? currentMap.extent : extentFor(points);
-    mapStatus.textContent = canReuse ? 'Reusing the map already open.' : 'Retrieving USGS Streets and Aerial basemaps for the located sales.';
-    const tiles = canReuse ? { layers: currentMap.layers, failed: [] } : await retrieveBasemaps(extent);
-    useMapFile({ kind: 'market-analysis-map', version: 1, extent, layers: tiles.layers, matches: {} });
-    warnings.push(...tiles.failed);
+    // Publish placements before imagery starts, including when every tile fails.
+    useMapFile(currentMap);
+    liveMapAllowed = true;
     selectPanel('map');
     if (mappedPositions.length) fitMappedSales();
-    reportMapFile(
-      (canReuse ? 'Reused the open map.' : 'Map ready.') +
-        ' Save Project to keep the map and settings together.' +
-        (warnings.length ? ' Unavailable: ' + warnings.join('; ') + '.' : '')
-    );
+    reportMapFile(warnings.join(' · '));
   } catch (error) {
     mapStatus.textContent = 'Could not prepare the map. ' + error.message;
   } finally {
@@ -2125,13 +2257,12 @@ function readSavedMap(pack) {
   const extent = pack?.extent;
   if (
     pack?.kind !== 'market-analysis-map' ||
-    pack.version !== 1 ||
+    ![1, 2].includes(pack.version) ||
     !extent ||
     !['xmin', 'ymin', 'xmax', 'ymax'].every((k) => Number.isFinite(extent[k])) ||
     extent.xmin >= extent.xmax ||
     extent.ymin >= extent.ymax ||
-    !Array.isArray(pack.layers?.streets) ||
-    !pack.layers.streets.length ||
+    !(pack.layers?.streets?.length || pack.layers?.aerial?.length) ||
     typeof pack.matches !== 'object' ||
     pack.matches === null
   ) {
@@ -2173,7 +2304,10 @@ mapFile.onchange = async () => {
   picker.disabled = true;
   updateMapFileControls(true);
   try {
-    useMapFile(readSavedMap(JSON.parse(await file.text())));
+    const selected = readSavedMap(JSON.parse(await file.text()));
+    const known = sales.map(sale => sale.location ?? projectGeocodes[addressKey(sale.address)]).filter(usablePoint);
+    if (!mapCoversPoints(selected.extent, known)) throw new Error('This map extent does not cover the located sales.');
+    useMapFile(selected);
     reportMapFile('Opened ' + file.name + '.');
     if (sales.length) {
       selectPanel('map');
@@ -2186,9 +2320,22 @@ mapFile.onchange = async () => {
   }
 };
 mapSave.onclick = async () => {
-  if (!currentMap) return;
-  const fileName = (currentImportName.replace(/\.csv$/i, '') || 'Market analysis') + '.market-map.json';
-  const blob = new Blob([JSON.stringify({ ...currentMap, matches: projectGeocodes })], { type: 'application/json' });
+  const fileName = (currentImportName.replace(/\.[^.]+$/, '') || 'Market analysis') + '.market-map.json';
+  let blob;
+  try {
+    const images = livePlan.filter(image => liveImages.has(image.url)).map(image => ({ ...image, ...liveImages.get(image.url) }));
+    const pack = images.some(image => image.layer !== 'roads') ? makeOfflinePack(mapAssets.extent, images) : currentMap;
+    if (!pack) throw new Error('Load imagery before saving a pack.');
+    const count = Object.values(pack.layers).reduce((sum, tiles) => sum + tiles.length, 0);
+    blob = new Blob([JSON.stringify({ ...pack, matches: projectGeocodes })], { type: 'application/json' });
+    if (count > mapPackTiles || blob.size > mapPackBytes) throw new Error('The pack exceeds 64 tiles or 6 MB. Load a smaller viewport.');
+    currentMap = pack;
+    writeProjectDraft({ map: true });
+  } catch (error) {
+    mapStatus.textContent = error.message;
+    liveMapStatus.textContent = error.message;
+    return;
+  }
   try {
     if (typeof window.showSaveFilePicker === 'function') {
       const handle = await window.showSaveFilePicker({
@@ -2232,6 +2379,26 @@ const projectFolderInput = document.querySelector('#project-folder-files');
 const projectPrefix = key + ':project:';
 const projectActiveKey = key + ':active-project';
 
+const scenarioPicker = document.querySelector('#demo-scenario');
+const demoQuickSwitch = document.querySelector('#demo-quick-switch');
+const resumeProject = document.querySelector('#resume-project');
+for (const scenario of demoScenarios) {
+  scenarioPicker.add(new Option(scenario.name, scenario.id));
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.className = 'ui-segmented__option';
+  pill.dataset.scenarioId = scenario.id;
+  pill.textContent = scenario.name;
+  pill.setAttribute('aria-pressed', 'false');
+  pill.onclick = async () => {
+    scenarioPicker.value = scenario.id;
+    await loadSampleMarket(scenario);
+    if (demoScenarioId === scenario.id) updateScenarioUrl(demoScenarioId);
+  };
+  demoQuickSwitch.append(pill);
+}
+let demoScenarioId = null;
+let resumeDraftId = null;
 let projectId = crypto.randomUUID();
 let projectFileName = '';
 let projectSaveLocation = null;
@@ -2284,7 +2451,7 @@ function projectDraftKey(id, part) {
 }
 
 function writeProjectDraft({ csv = false, map = false, location = false, activate = false } = {}) {
-  if (restoringProject || !projectDatabase) return Promise.resolve();
+  if (demoScenarioId || restoringProject || !projectDatabase) return Promise.resolve();
   const state = projectState();
   return new Promise((resolve, reject) => {
     try {
@@ -2295,7 +2462,10 @@ function writeProjectDraft({ csv = false, map = false, location = false, activat
       if (map) store.put(currentMap, projectDraftKey(state.id, 'map'));
       if (location) store.put(projectSaveLocation, projectDraftKey(state.id, 'folder'));
       if (activate) store.put(state.id, projectActiveKey);
-      tx.oncomplete = resolve;
+      tx.oncomplete = () => {
+        if (activate) resumeDraftId = state.id;
+        resolve();
+      };
       tx.onabort = () => reject(tx.error ?? new Error('Browser storage is unavailable'));
     } catch (error) {
       reject(error);
@@ -2307,9 +2477,13 @@ function writeProjectDraft({ csv = false, map = false, location = false, activat
 
 function updateProjectControls() {
   const busy = restoringProject || projectTask || mapTask;
-  for (const input of [projectNew, projectOpen, projectSave, loadSampleButton, projectNameInput, picker, chooseCsv]) {
+  for (const input of [projectNew, projectOpen, projectSave, loadSampleButton, scenarioPicker, resumeProject, projectNameInput, picker, chooseCsv, ...demoQuickSwitch.querySelectorAll('button')]) {
     input.disabled = busy;
   }
+  resumeProject.hidden = !(demoScenarioId && resumeDraftId);
+  document.querySelector('#edit-mapping').disabled = busy || !projectImport;
+  document.querySelector('#paste-import').disabled = busy;
+  updateCensusControls(busy);
   const fileName = currentImportName || 'No file chosen';
   if (activeCsvName.textContent !== fileName) activeCsvName.textContent = fileName;
   projectSave.disabled ||=
@@ -2329,7 +2503,7 @@ function subjectPostalAddress() {
 async function countySubjectAddresses(source, house, signal) {
   const candidates = [];
   const pageSize = 250;
-  for (let offset = 0; ; offset += pageSize) {
+  for (let offset = 0; offset !== null;) {
     const query = new URLSearchParams({
       f: 'json',
       where: 'UPPER(' + source.lookupField + ") LIKE '" + house + " %'",
@@ -2349,11 +2523,14 @@ async function countySubjectAddresses(source, house, signal) {
       const point = [feature.geometry?.x, feature.geometry?.y];
       if (address && usablePoint(point)) candidates.push({ address, point });
     }
-    if (!data.exceededTransferLimit || !data.features.length) return candidates;
+    offset = nextFeatureOffset(offset, data.features.length, pageSize, data.exceededTransferLimit);
   }
+  return candidates;
 }
 
 function clearAddressLookup() {
+  onlineAddressButton.hidden = true;
+  onlineAddressNote.hidden = true;
   subjectLookup?.abort();
   subjectLookup = null;
   findSubjectAddressButton.disabled = false;
@@ -2370,12 +2547,12 @@ function selectSubjectAddress({ address, point }) {
   saveSubject();
   subjectAddressStatus.textContent = usablePoint(point)
     ? 'Subject address and map location saved.'
-    : 'Subject address saved. Retrieve Maps to locate it.';
+    : 'Subject address saved. Use the county GIS lookup on Import to locate it.';
   subjectAddressInput.focus();
-  if (preferredView === 'comps') drawMarketMap();
+  useMapFile(currentMap);
 }
 
-async function findSubjectAddress() {
+async function findSubjectAddress(searchOpenStreetMap = false) {
   clearAddressLookup();
   const entered = subjectPostalAddress();
   const house = /^(\d{1,7}[a-z]?)\s+\S/i.exec(entered)?.[1].toUpperCase();
@@ -2411,15 +2588,15 @@ async function findSubjectAddress() {
       : sales.some((sale) => s.zipPrefixes.some((p) => addressZip(sale.address).startsWith(p)))
   );
 
-  const lookups = online
-    ? [
-        ...relevantCounties.map((source) =>
-          countySubjectAddresses(source, house, signal).then((items) => ({ items, strict: true }))
-        ),
-        nominatimSubjectAddresses(entered, signal).then((items) => ({ items, strict: false }))
-      ]
-    : [];
-
+  const localExact = matches.get(addressKey(entered));
+  let lookups = [];
+  if (online && searchOpenStreetMap) {
+    lookups = [nominatimSubjectAddresses(entered, signal).then(items => ({ items, strict: false }))];
+  } else if (online && !usablePoint(localExact?.point)) {
+    lookups = relevantCounties.map(source =>
+      countySubjectAddresses(source, house, signal).then(items => ({ items, strict: true }))
+    );
+  }
   const results = online ? await Promise.allSettled(lookups) : [];
   if (subjectLookup !== controller) return;
   subjectLookup = null;
@@ -2429,6 +2606,8 @@ async function findSubjectAddress() {
       result.value.items.forEach((candidate) => add(matches, candidate, result.value.strict));
     }
   }
+  onlineAddressButton.hidden = false;
+  onlineAddressNote.hidden = location.protocol !== 'file:';
   const limit = 10;
   const candidates = [...matches.values()].sort((a, b) => a.address.localeCompare(b.address));
   for (const candidate of candidates.slice(0, limit)) {
@@ -2461,7 +2640,8 @@ subjectAddressInput.addEventListener('keydown', (event) => {
     findSubjectAddress();
   }
 });
-findSubjectAddressButton.onclick = findSubjectAddress;
+findSubjectAddressButton.onclick = () => findSubjectAddress();
+onlineAddressButton.onclick = () => findSubjectAddress(true);
 
 function setSubjectFields(subject) {
   restoreSubject(subject);
@@ -2490,19 +2670,39 @@ function resetProjectControls() {
   sharedFilterToggle.setAttribute('aria-expanded', 'true');
 }
 
-function setProject(state, imported, pack, location = null) {
-  const report = imported ? inspectCsv(imported.text) : null;
+function setProject(state, imported, pack, location = null, scenarioId = null) {
+  const legacyProject = Boolean(imported && !imported.mapping && !scenarioId);
+  const report = imported ? inspectCsv(imported.text, imported.mapping, imported.id, legacyProject) : null;
+  if (report && !imported.mapping) imported = { ...imported, mapping: report.mapping };
+  if (report) restoreCensusPoints(report.closedSales, imported.census);
   restoringProject = true;
   try {
+    const previousDemo = demoScenarioId;
+    demoScenarioId = scenarioId;
+    if (previousDemo && !scenarioId) updateScenarioUrl(null);
+    document.querySelector('#active-demo').hidden = !scenarioId;
+    if (scenarioId) {
+      const activeScenario = scenarioById(scenarioId);
+      scenarioPicker.value = scenarioId;
+      document.querySelector('#active-demo-name').textContent = 'Demo · ' + activeScenario.name;
+      document.querySelector('#active-demo-desc').textContent = activeScenario.description;
+      for (const pill of demoQuickSwitch.querySelectorAll('button')) {
+        pill.setAttribute('aria-pressed', String(pill.dataset.scenarioId === scenarioId));
+      }
+    }
+    resetLiveMap();
     projectId = state?.id || crypto.randomUUID();
     projectFileName = state?.fileName || '';
     projectSaveLocation = location;
     projectNameInput.value = state?.name || '';
     userClearedProject = Boolean(state?.userCleared && !imported && !pack);
     projectImport = imported;
+    document.querySelector('#census-parts').replaceChildren();
     importId = imported?.id ?? null;
     currentImportName = imported?.name || '';
-    projectGeocodes = Object.assign(Object.create(null), state?.geocodes);
+    projectGeocodes = restoreProjectGeocodes(state?.geocodes, [
+      state?.subject?.address, ...(report?.closedSales ?? []).map(sale => sale.address)
+    ]);
     preferredView = 'import';
     sales = report?.closedSales ?? [];
     resetProjectControls();
@@ -2511,13 +2711,14 @@ function setProject(state, imported, pack, location = null) {
       showReport(report);
       status.textContent = '';
     } else {
-      status.textContent = 'Choose an MLS CSV or click Load Sample Market to begin.';
+      status.textContent = 'Choose a file, paste a table or open a demo to begin.';
       document.querySelector('#report').replaceChildren();
       for (const tab of [trendTab, shapeTab, mapTab, compTab]) tab.disabled = true;
     }
     useMapFile(pack);
-    if (pack) reportMapFile('Map restored with this project.');
-    else mapStatus.textContent = 'Retrieve an area online (US USGS Streets & Aerial), or open a saved map file offline.';
+    if (currentMap) reportMapFile('Map restored with this project.');
+    else if (pack) reportMapFile('Saved imagery does not cover the current sales.');
+    else mapStatus.textContent = 'Open a saved map offline, or use the Map toolbar to load imagery for the visible area.';
     restoreChartState(state?.chart);
     if (state?.filtersCollapsed) {
       sharedFilters.setAttribute('data-collapsed', '');
@@ -2548,22 +2749,24 @@ async function restoreImport() {
     } catch {
       projectDatabase = null;
     }
+    const requested = scenarioById(new URL(location.href).searchParams.get('case'));
     if (projectDatabase) {
       const active = await readImportRecord(projectDatabase, projectActiveKey);
       if (active) {
-        const [state, imported, pack, folder] = await readProjectDraft(active);
+        const [state, imported, pack, folder] = requested
+          ? [await readImportRecord(projectDatabase, projectDraftKey(active, 'settings'))]
+          : await readProjectDraft(active);
         if (state && (state.hasWork || state.userCleared)) {
-          setProject(state, imported ?? null, pack ?? null, folder);
-          return;
+          resumeDraftId = active;
+          if (!requested) {
+            setProject(state, imported ?? null, pack ?? null, folder);
+            return;
+          }
         }
       }
     }
     restoringProject = false;
-    await loadSampleMarket({ initialBoot: true });
-    if (!sales.length) {
-      setProject(null, null, null);
-      await writeProjectDraft({ csv: true, map: true, activate: true });
-    }
+    await loadSampleMarket(requested || demoScenarios[0]);
   } catch (error) {
     projectStatus.textContent = 'Could not restore the previous project. ' + error.message;
   } finally {
@@ -2615,7 +2818,7 @@ async function saveProject() {
   lockProjectTask(true);
   try {
     const state = projectState();
-    const csv = projectImport ? { name: projectImport.name, importId: projectImport.id, text: projectImport.text } : null;
+    const csv = projectImport ? { name: projectImport.name, importId: projectImport.id, text: projectImport.text, mapping: projectImport.mapping, census: projectImport.census } : null;
     const suggestedName = projectFileName || projectFileStem(currentProjectName()) + projectFileExtension;
 
     if (typeof window.showSaveFilePicker === 'function') {
@@ -2696,7 +2899,7 @@ function hydrateProjectObject(state, fileName = '', folder = null) {
     if (!safeFileName(name) || typeof savedImportId !== 'string' || typeof text !== 'string' || !text) {
       throw new Error('The CSV in this project file is invalid.');
     }
-    imported = { id: savedImportId, name, text };
+    imported = { id: savedImportId, name, text, mapping: state.csv.mapping, census: state.csv.census };
   }
   if (state.map != null) pack = readSavedMap(state.map);
   const geocodes = Object.fromEntries(
@@ -2857,62 +3060,55 @@ projectNameInput.addEventListener('input', () => {
   writeProjectDraft({ activate: true });
 });
 
-async function loadSampleMarket({ initialBoot = false } = {}) {
-  if (projectTask || mapTask) return;
+function updateScenarioUrl(id) {
+  const url = new URL(location.href);
+  if (id) url.searchParams.set('case', id);
+  else url.searchParams.delete('case');
+  try { history.replaceState(null, '', url); } catch { /* Local file history can be restricted. */ }
+}
+
+async function loadSampleMarket(scenario) {
+  if (!scenario || projectTask || mapTask) return;
   lockProjectTask(true);
-  userClearedProject = false;
-  projectStatus.textContent = 'Loading synthetic sample market…';
   try {
-    // When served over HTTP(S), load the full pre-baked project including public-domain USGS Streets & Aerial tiles
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
-      try {
-        const sampleUrl = new URL('./sample/sonoma-synthetic-sample.market-project.json', location.href);
-        const res = await fetch(sampleUrl);
-        if (res.ok) {
-          const state = await res.json();
-          if (!initialBoot) await writeProjectDraft();
-          hydrateProjectObject({ ...state, chart: { ...(state.chart || {}), view: 'map' } }, 'sonoma-synthetic-sample.market-project.json', null);
-          await writeProjectDraft({ csv: true, map: true, location: true, activate: true });
-          projectStatus.textContent = 'Loaded synthetic sample market (400 synthetic closed sales + public-domain USGS maps).';
-          return;
-        }
-      } catch {
-        // Fall through to embedded synthetic sample CSV if network fetch fails
-      }
-    }
-    // Offline file:// (or network) fallback: load the embedded synthetic CSV + sample subject
-    if (typeof window.__MARKETSLAB_SAMPLE_CSV__ === 'string' && window.__MARKETSLAB_SAMPLE_CSV__.length > 0) {
-      const sampleMeta = window.__MARKETSLAB_SAMPLE_META__ || {};
-      const state = {
-        kind: 'market-analysis-project',
-        version: 2,
-        id: '00000000-0000-4000-8000-000000000001',
-        name: sampleMeta.name || 'Sonoma Synthetic Demo',
-        subject: sampleMeta.subject || {},
-        geocodes: sampleMeta.geocodes || {},
-        chart: { importId: 'sample-sonoma-synthetic-2026', view: 'map', model: 'both', degree: '3', unit: 'percent' },
-        csv: {
-          name: 'sonoma-synthetic-sample.csv',
-          importId: 'sample-sonoma-synthetic-2026',
-          text: window.__MARKETSLAB_SAMPLE_CSV__
-        },
-        map: null
-      };
-      if (!initialBoot) await writeProjectDraft();
-      hydrateProjectObject(state, 'sonoma-synthetic-sample.market-project.json', null);
-      await writeProjectDraft({ csv: true, map: true, location: true, activate: true });
-      projectStatus.textContent = 'Loaded embedded synthetic sample CSV. Click Retrieve Maps on Import (while online) to download USGS basemaps.';
-      return;
-    }
-    throw new Error('Sample dataset not bundled in this build.');
+    const payload = window.__MARKETSLAB_SCENARIOS__[scenario.id];
+    const text = await scenarioCsv(payload);
+    const id = 'demo-' + scenario.id;
+    const state = {
+      name: scenario.name,
+      subject: { ...scenario.subject, address: payload.address },
+      geocodes: { [addressKey(payload.address)]: payload.point },
+      chart: { importId: id, ...scenario.chart }
+    };
+    setProject(state, { id, name: scenario.file, text }, null, null, scenario.id);
+    projectStatus.textContent = 'Demo · ' + scenario.description;
   } catch (error) {
-    projectStatus.textContent = 'Could not load sample market. ' + error.message;
+    projectStatus.textContent = 'Could not open the demo. ' + error.message;
+    if (!projectImport) selectPanel('import');
   } finally {
     lockProjectTask(false);
   }
 }
 
-loadSampleButton.onclick = () => loadSampleMarket();
+loadSampleButton.onclick = async () => {
+  const scenario = scenarioById(scenarioPicker.value);
+  await loadSampleMarket(scenario);
+  if (demoScenarioId === scenario?.id) updateScenarioUrl(demoScenarioId);
+};
+scenarioPicker.onchange = loadSampleButton.onclick;
+resumeProject.onclick = async () => {
+  if (projectTask || !resumeDraftId) return;
+  lockProjectTask(true);
+  try {
+    const [state, imported, pack, folder] = await readProjectDraft(resumeDraftId);
+    if (!state) throw new Error('This draft is unavailable.');
+    setProject(state, imported ?? null, pack ?? null, folder);
+  } catch (error) {
+    projectStatus.textContent = 'Could not resume the project. ' + error.message;
+  } finally {
+    lockProjectTask(false);
+  }
+};
 
 chooseCsv.onclick = async () => {
   if (typeof showOpenFilePicker !== 'function') {
@@ -2923,7 +3119,7 @@ chooseCsv.onclick = async () => {
   try {
     const [handle] = await showOpenFilePicker({
       ...(startIn ? { startIn } : { id: 'market-csv' }),
-      types: [{ description: 'MLS CSV', accept: { 'text/csv': ['.csv'] } }]
+      types: [{ description: 'Market data or project', accept: { 'text/csv': ['.csv'], 'text/tab-separated-values': ['.tsv'], 'text/plain': ['.txt'], 'application/json': ['.json'] } }]
     });
     await importCsvFile(await handle.getFile(), handle);
   } catch (error) {
@@ -2932,48 +3128,190 @@ chooseCsv.onclick = async () => {
   }
 };
 
-async function importCsvFile(file, handle = null) {
-  if (!file) return;
-  if (!file.name.toLowerCase().endsWith('.csv') || !file.size) {
-    status.textContent = 'Choose a non-empty CSV file.';
+async function importCsvFile(file, handle = null, remap = false, censusOnly = false) {
+  if (!file || projectTask || mapTask || restoringProject) return;
+  selectPanel('import');
+  if (!/\.(?:csv|tsv|txt|market-project\.json)$/i.test(file.name) || !file.size) {
+    status.textContent = 'Choose a non-empty CSV, TSV, text, or .market-project.json file.';
     return;
   }
-  picker.disabled = true;
-  updateMapFileControls(true);
+  lockProjectTask(true);
   try {
     const text = await file.text();
-    if (projectImport?.name === file.name && projectImport.text === text) {
+    if (/\.market-project\.json$/i.test(file.name)) {
+      await writeProjectDraft();
+      hydrateProjectObject(JSON.parse(text), file.name);
+      await writeProjectDraft({ csv:true, map:true, location:true, activate:true });
+      return;
+    }
+    const censusResults = remap ? null : readCensusResults(text);
+    if (censusResults) {
+      await importCensusResults(censusResults);
+      return;
+    }
+    if (censusOnly) throw new Error('Choose the headerless GeocodeResults.csv returned by Census.');
+    const same = projectImport?.name === file.name && projectImport.text === text;
+    if (same && !remap) {
       if (handle) {
         projectSaveLocation = null;
         projectImport = { ...projectImport, handle };
-        await writeProjectDraft({ csv: true, location: true, activate: true });
+        await writeProjectDraft({ csv:true, location:true, activate:true });
       }
-      status.textContent = '';
+      status.textContent = 'This file is already loaded. Use Edit Column Mapping to change its interpretation.';
       return;
     }
-    const report = inspectCsv(text);
-    const id = crypto.randomUUID();
+    const id = same ? projectImport.id : crypto.randomUUID();
+    const initial = inspectCsv(text, null, id);
+    let prior = same ? projectImport.mapping : null;
+    if (!prior) {
+      try { prior = mappingForHeaders(initial, JSON.parse(localStorage.getItem('marketslab:mapping:' + initial.signature)), text); } catch {}
+    }
+    let report = prior ? inspectCsv(text, prior, id) : initial;
+    if (remap || initial.needsMapping || report.needsMapping) {
+      report = await chooseImportMapping(text, report, id);
+      if (!report) return;
+      try { localStorage.setItem('marketslab:mapping:' + report.signature, JSON.stringify({mapping:report.mapping, statuses:[...report.statuses.keys()]})); } catch {}
+    }
+    if (demoScenarioId && !same) setProject({userCleared:true}, null, null);
     userClearedProject = false;
     importId = id;
     currentImportName = file.name;
     projectSaveLocation = null;
-    projectImport = { id, name: file.name, text, handle };
+    const oldColumns = projectImport?.mapping?.columns || {};
+    const addressFields = ['address','street','streetNumber','dirPrefix','streetName','streetSuffix','dirSuffix','unit','city','state','zip'];
+    const census = same && addressFields.every(key => oldColumns[key] === report.mapping.columns[key]) ? projectImport.census : null;
+    document.querySelector('#census-parts').replaceChildren();
+    projectImport = {id, name:file.name, text, handle, mapping:report.mapping, census};
+    restoreCensusPoints(report.closedSales, census);
     showReport(report);
-    status.textContent = '';
-    const relevant = [subjectPostalAddress(), ...sales.map((sale) => sale.address)].map((address) => addressKey(address));
-    projectGeocodes = Object.assign(
-      Object.create(null),
-      Object.fromEntries(relevant.filter((k) => projectGeocodes[k]).map((k) => [k, projectGeocodes[k]]))
-    );
-    useMapFile(currentMap);
+    status.textContent = 'Imported ' + report.closedSales.length.toLocaleString() + ' closed sales.';
+    const relevant = [subjectPostalAddress(), ...sales.map(sale => sale.address)].map(address => addressKey(address));
+    projectGeocodes = Object.assign(Object.create(null), Object.fromEntries(relevant.filter(k => projectGeocodes[k]).map(k => [k,projectGeocodes[k]])));
+    resetMapForImport();
     if (currentMap) reportMapFile();
-    await writeProjectDraft({ csv: true, location: true, activate: true });
+    await writeProjectDraft({csv:true, map:true, location:true, activate:true});
   } catch (error) {
     status.textContent = 'Could not import ' + file.name + '. ' + error.message;
   } finally {
-    updateMapFileControls(false);
+    lockProjectTask(false);
   }
 }
+
+function restoreCensusPoints(rows, census) {
+  for (const sale of rows) {
+    const point = census?.matches?.[sale.rowId];
+    if (!sale.location && usablePoint(point)) {
+      sale.location = point;
+      sale.locationSource = 'U.S. Census address-range estimate';
+    }
+  }
+}
+
+function missingCensusSales() {
+  return sales.filter(sale => !usablePoint(sale.location) && !usablePoint(projectGeocodes[addressKey(sale.address)]));
+}
+
+function updateCensusControls(busy) {
+  const missing = missingCensusSales();
+  const census = projectImport?.census;
+  const counts = { Exact:0, 'Non-Exact':0, Tie:0, 'No Match':0 };
+  for (const sale of sales) {
+    const q = census?.outcomes?.[sale.rowId];
+    if (Object.hasOwn(counts,q)) counts[q]++;
+  }
+  const hasResults = Object.values(counts).some(n => n > 0);
+  document.querySelector('#census-panel').hidden = !missing.length && !hasResults;
+  document.querySelector('#census-summary').textContent = missing.length + ' closed sales lack coordinates. ' + missing.filter(s => !s.street).length + ' have no street to export.';
+  document.querySelector('#census-quality').textContent = hasResults ? 'Match Quality Report · ' + Object.entries(counts).map(([label,n]) => label + ': ' + n).join(' · ') + '. Matched points are U.S. Census address-range estimates.' : '';
+  document.querySelector('#census-export').disabled = busy || !missing.some(s => s.street);
+  document.querySelector('#census-upload').disabled = busy;
+  const unmatched = document.querySelector('#census-unmatched');
+  unmatched.hidden = !hasResults;
+  unmatched.disabled = busy || !unmatchedCensusSales(missing,census?.outcomes).some(s => s.street);
+}
+
+function exportCensusFiles(unmatched) {
+  if (!projectImport || projectTask || mapTask) return;
+  const census = projectImport.census ||= {};
+  const batch = crypto.randomUUID().replaceAll('-','').slice(0,12);
+  const missing = missingCensusSales();
+  let parts;
+  try {
+    parts = makeCensusChunks(unmatched ? unmatchedCensusSales(missing,census.outcomes) : missing, batch);
+  } catch (error) {
+    status.textContent = error.message;
+    return;
+  }
+  census.batches = [...(census.batches || []),batch];
+  const container = document.querySelector('#census-parts');
+  container.replaceChildren();
+  parts.forEach((part,i) => {
+    const name = (unmatched ? 'Unmatched' : 'CensusBatch') + '-' + (i+1) + '.csv';
+    const download = () => triggerDownload(new Blob([part],{type:'text/csv;charset=utf-8'}),name);
+    if (parts.length === 1) download();
+    else {
+      const button = document.createElement('button');
+      button.className = 'btn btn-secondary btn-small';
+      button.textContent = 'Download ' + name;
+      button.onclick = download;
+      container.append(button);
+    }
+  });
+  writeProjectDraft({csv:true});
+}
+
+async function importCensusResults(results) {
+  if (!projectImport) throw new Error('Open the market project for this Census batch first.');
+  const census = projectImport.census || {};
+  const joined = joinCensusResults(missingCensusSales(),results,census.batches || []);
+  if (!Object.keys(joined.outcomes).length) throw new Error('No result rows match an unresolved address in this project.');
+  projectImport.census = {...census, matches:{...census.matches,...joined.matches}, outcomes:{...census.outcomes,...joined.outcomes}};
+  restoreCensusPoints(sales,projectImport.census);
+  document.querySelector('#census-parts').replaceChildren();
+  useMapFile(currentMap);
+  await writeProjectDraft({csv:true,map:true,activate:true});
+  status.textContent = 'Imported Census results. ' + joined.skipped + ' already located, ambiguous, or unrelated row(s) skipped.';
+}
+
+document.querySelector('#census-export').onclick = () => exportCensusFiles(false);
+document.querySelector('#census-unmatched').onclick = () => exportCensusFiles(true);
+const censusFile = document.querySelector('#census-file');
+document.querySelector('#census-upload').onclick = () => censusFile.click();
+censusFile.onchange = () => {
+  const file = censusFile.files[0];
+  censusFile.value = '';
+  importCsvFile(file,null,false,true);
+};
+document.querySelector('#edit-mapping').onclick = () => {
+  if (projectImport) importCsvFile(new File([projectImport.text],projectImport.name),projectImport.handle,true);
+};
+const pasteDialog = document.querySelector('#paste-dialog');
+const pasteData = document.querySelector('#paste-data');
+function importPaste(text) {
+  if (text.trim()) importCsvFile(new File([text],'Pasted rows.txt',{type:'text/plain'}));
+}
+document.querySelector('#paste-import').onclick = () => {
+  pasteData.value = '';
+  pasteDialog.returnValue = '';
+  pasteDialog.showModal();
+};
+pasteDialog.addEventListener('close',() => { if (pasteDialog.returnValue === 'apply') importPaste(pasteData.value); });
+window.addEventListener('paste',event => {
+  if (preferredView !== 'import' || projectTask || mapTask || restoringProject || document.querySelector('dialog[open]') ||
+      event.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+  const text = event.clipboardData?.getData('text/plain');
+  if (text?.trim()) { event.preventDefault(); importPaste(text); }
+});
+window.addEventListener('dragover',event => {
+  if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
+});
+window.addEventListener('drop',event => {
+  if (!event.dataTransfer?.files.length) return;
+  event.preventDefault();
+  if (document.querySelector('dialog[open]')) return;
+  if (event.dataTransfer.files.length > 1) { selectPanel('import'); status.textContent = 'Drop one file at a time.'; return; }
+  importCsvFile(event.dataTransfer.files[0]);
+});
 
 picker.addEventListener('change', () => {
   const file = picker.files[0];

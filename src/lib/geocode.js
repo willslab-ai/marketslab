@@ -1,4 +1,4 @@
-import { usablePoint } from './csv.js';
+import { usablePoint, parseCsv } from './csv.js';
 import { distanceInMiles } from './stats.js';
 
 export const mapWidth = 1440;
@@ -23,6 +23,7 @@ export function addressZip(address) {
 export function streetKey(street) {
   return (street || '')
     .toLowerCase()
+    .replace(/\b(?:apt|apartment|unit|ste|suite)(?:\.\s*|\s*#\s*|\s+|(?=\d))(?=[a-z0-9])/g, '#')
     .replace(/[^a-z0-9#/]+/g, ' ')
     .trim()
     .split(/\s+/)
@@ -31,12 +32,45 @@ export function streetKey(street) {
 }
 
 export function addressKey(address, zip = addressZip(address)) {
-  const street = String(address || '')
-    .split(',', 1)[0]
-    .replace(/\s+(?:[A-Z]{2}\s+)?\d{5}(?:-\d{4})?\s*$/i, '');
+  const parts = String(address || '').split(',').map(part => part.trim()).filter(Boolean);
+  let street = (parts.shift() || '').replace(/\s+(?:[A-Z]{2}\s+)?\d{5}(?:-\d{4})?\s*$/i, '');
+  if (/^(?:apt\.?|apartment|unit|ste\.?|suite|#)\s*#?\s*[\w-]+$/i.test(parts[0] || '')) street += ' ' + parts.shift();
   const normalized = streetKey(street);
   if (!/^\d/.test(normalized)) return '';
-  return /^\d{5}$/.test(zip) ? zip + '|' + normalized : 'addr|' + normalized;
+  if (/^\d{5}$/.test(zip)) return zip + '|' + normalized;
+  const place = parts.join(' ').trim().toLowerCase();
+  const state = /(?:^|\s)([a-z]{2})$/.exec(place);
+  const city = (state ? place.slice(0, state.index) : place).replace(/[^a-z0-9]/g, '');
+  return ['addr',normalized,city,state?.[1] || ''].join('|');
+}
+
+export function restoreProjectGeocodes(saved, addresses) {
+  const restored = Object.create(null);
+  const legacy = new Map();
+  for (const [key, point] of Object.entries(saved || {})) {
+    if (!usablePoint(point)) continue;
+    if (/^addr\|[^|]+$/.test(key)) legacy.set(key,point);
+    else if (/^(?:\d{5}\|[^|]+|addr\|[^|]+\|[^|]*\|[^|]*)$/.test(key)) restored[key] = point;
+  }
+  if (!legacy.size) return restored;
+  const candidates = new Map();
+  for (const address of addresses) {
+    const full = addressKey(address);
+    if (!full.startsWith('addr|')) continue;
+    const [,street,city,state] = full.split('|');
+    // Old comma-separated apartment fields could disappear from the street-only key.
+    const keys = new Set(['addr|' + street, 'addr|' + street.split('#')[0]]);
+    for (const key of keys) {
+      if (!legacy.has(key)) continue;
+      const existing = candidates.get(key);
+      const unique = city && state && (existing === undefined || existing === full);
+      candidates.set(key, unique ? full : null);
+    }
+  }
+  for (const [key, full] of candidates) {
+    if (full && !restored[full]) restored[full] = legacy.get(key);
+  }
+  return restored;
 }
 
 export function formatSubjectAddress(street, city, state, postalCode, unit) {
@@ -204,6 +238,7 @@ export const countyAddresses = [
 ];
 
 // Universal OpenStreetMap Nominatim lookup for single subject address search (CORS-enabled)
+export const nominatimSearchUrl = 'https://nominatim.openstreetmap.org/search';
 export async function nominatimSubjectAddresses(queryText, signal) {
   const params = new URLSearchParams({
     format: 'jsonv2',
@@ -211,7 +246,7 @@ export async function nominatimSubjectAddresses(queryText, signal) {
     limit: '8',
     q: queryText
   });
-  const response = await fetch('https://nominatim.openstreetmap.org/search?' + params, {
+  const response = await fetch(nominatimSearchUrl + '?' + params, {
     signal,
     headers: { Accept: 'application/json' }
   });
@@ -234,4 +269,84 @@ export async function nominatimSubjectAddresses(queryText, signal) {
     if (formatted) results.push({ address: formatted, point: [lon, lat] });
   }
   return results;
+}
+
+// Census batch IDs are opaque outside the active export. The suffix is the original data-row position.
+function censusId(batch, sale) {
+  return batch + '-' + sale.rowId.split('-').at(-1);
+}
+
+function censusCsvCell(value) {
+  const s = String(value ?? '');
+  return /[",\n\r]/.test(s) ? '"' + s.replaceAll('"','""') + '"' : s;
+}
+
+export function makeCensusChunks(sales, batch, limits = {rows:10000, bytes:5000000}) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  let lines = [], bytes = 0;
+  for (const sale of sales) {
+    if (usablePoint(sale.location) || !sale.street) continue;
+    const street = [sale.street, sale.unit && '#' + sale.unit].filter(Boolean).join(' ');
+    const line = [censusId(batch,sale),street,sale.city,sale.state,sale.zip].map(censusCsvCell).join(',') + '\r\n';
+    const lineBytes = encoder.encode(line).length;
+    if (lineBytes > limits.bytes) throw new Error('One address exceeds the Census batch file size limit.');
+    if (lines.length >= limits.rows || bytes + lineBytes > limits.bytes) {
+      chunks.push(lines.join('')); lines = []; bytes = 0;
+    }
+    lines.push(line); bytes += lineBytes;
+  }
+  if (lines.length) chunks.push(lines.join(''));
+  return chunks;
+}
+
+export function readCensusResults(text) {
+  // Sales files can have an identical file extension. Use the headerless Census status column to identify results.
+  const first = text.trimStart().split(/[\n\r]/,1)[0];
+  if (!/,(?:"?)(?:Match|No[ _]Match|Tie)"?(?:,|$)/i.test(first)) return null;
+  const rows = parseCsv(text, ',');
+  const results = [];
+  for (const [id,echoed,status,matchType,,coords] of rows) {
+    const label = String(status || '').trim().toLowerCase();
+    let quality;
+    if (label === 'match') quality = /^exact$/i.test(matchType?.trim()) ? 'Exact' : 'Non-Exact';
+    else if (/^no[ _]match$/.test(label)) quality = 'No Match';
+    else if (label === 'tie') quality = 'Tie';
+    else return null;
+    const fields = coords?.split(',').map(s => s.trim());
+    const point = fields?.map(s=> s ? Number(s) : NaN);
+    if (label === 'match' && !usablePoint(point)) quality = 'No Match';
+    results.push({id:id.trim(), echoed, quality, point:label === 'match' && usablePoint(point) ? point : null});
+  }
+  return results.length ? results : null;
+}
+
+export function unmatchedCensusSales(missing, outcomes) {
+  return missing.filter(sale => ['No Match', 'Tie'].includes(outcomes?.[sale.rowId]));
+}
+
+export function joinCensusResults(sales, results, batch) {
+  const batches = new Set(Array.isArray(batch) ? batch : [batch]);
+  const byRow = new Map(sales.map(s => [s.rowId.split('-').at(-1),s]));
+  const byAddress = new Map();
+  for (const sale of sales) {
+    const key = addressKey(sale.address);
+    if (key) byAddress.set(key, byAddress.has(key) ? null : sale);
+  }
+  const matches = Object.create(null), outcomes = Object.create(null);
+  const quality = {Exact:0, 'Non-Exact':0, Tie:0, 'No Match':0};
+  let skipped = 0;
+  for (const result of results) {
+    const echoedKey = addressKey(result.echoed);
+    const [prefix,row] = result.id.split('-');
+    const idSale = prefix && batches.has(prefix) ? byRow.get(row) : null;
+    const sale = idSale || byAddress.get(echoedKey);
+    if (!sale || usablePoint(sale.location)) {
+      skipped++; continue;
+    }
+    outcomes[sale.rowId] = result.quality;
+    if (result.point) matches[sale.rowId] = result.point;
+  }
+  for (const outcome of Object.values(outcomes)) quality[outcome]++;
+  return {matches, outcomes, quality, skipped};
 }

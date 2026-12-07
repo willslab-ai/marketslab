@@ -30,6 +30,7 @@ test('linear fitSales matches independent Householder verificationFit', () => {
   const primaryDaily = primary.change / ((primary.last - primary.first) / dayMs);
   assert.ok(Math.abs(primaryDaily - verify.daily) < 1e-6);
   assert.ok(verify.rSquared > 0.98 && verify.rSquared <= 1);
+  assert.ok(Math.abs(primary.rSquared - verify.rSquared) < 1e-12);
 });
 
 test('Gram-Schmidt fitPolynomial matches Householder verificationFit across orders 2–5', () => {
@@ -45,6 +46,7 @@ test('Gram-Schmidt fitPolynomial matches Householder verificationFit across orde
     const primary = fitPolynomial(points, order);
     const verify = verificationFit(rows, order);
     assert.ok(primary && verify, `Order ${order} fit should succeed`);
+    assert.ok(Math.abs(primary.rSquared - verify.rSquared) < 1e-12);
     for (const p of points) {
       const days = (p.date - start) / dayMs;
       assert.ok(
@@ -53,6 +55,24 @@ test('Gram-Schmidt fitPolynomial matches Householder verificationFit across orde
       );
     }
   }
+});
+
+test('both solvers reproduce a known two-sided Student t interval for the daily slope', () => {
+  const points = [1, 3, 2, 5].map((price, index) => ({ price, date: index * dayMs }));
+  const rows = points.map(({ date, price }) => ({ days: date / dayMs, price }));
+  const margin = 4.3026527299 * Math.sqrt(2.7 / 2 / 5);
+  for (const fit of [fitSales(points), fitPolynomial(points, 1), verificationFit(rows, 1)]) {
+    assert.ok(Math.abs(fit.rSquared - (1 - 2.7 / 8.75)) < 1e-10);
+    assert.ok(Math.abs(fit.slopeCI95[0] - (1.1 - margin)) < 1e-6);
+    assert.ok(Math.abs(fit.slopeCI95[1] - (1.1 + margin)) < 1e-6);
+  }
+  for (const fit of [fitSales(points.slice(0, 2)), verificationFit(rows.slice(0, 2), 1)]) {
+    assert.equal(fit.slopeCI95, null);
+  }
+  for (const fit of [
+    fitSales(Array.from({ length: 12 }, (_, i) => ({ date: dayMs * i, price: 123.45 }))),
+    verificationFit(Array.from({ length: 12 }, (_, days) => ({ days, price: 123.45 })), 1)
+  ]) assert.equal(fit.rSquared, null);
 });
 
 test('histogram switches to logarithmic bins on heavily skewed lot sizes', () => {

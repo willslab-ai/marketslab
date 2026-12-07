@@ -5,9 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MarketsLab — Local-First Real Estate Market Analysis</title>
   <meta name="description" content="Open-source, local-first real estate market analysis workbench: interactive trend regressions, independent verification, market shape distributions, USGS street/aerial maps, and comp ranking.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <!-- BUILD_CSP -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MarketsLab · Real estate market analysis">
+  <meta property="og:description" content="Explore market trends, compare sales and print a verified market conditions exhibit in your browser.">
+  <meta property="og:url" content="https://willslab.ai/marketslab/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="MarketsLab">
+  <meta name="twitter:description" content="A local-first real estate market analysis workbench.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23172538'/%3E%3Cpath d='m5 24 8-9 5 4 9-12' fill='none' stroke='%236ce5ab' stroke-width='3'/%3E%3C/svg%3E">
   <script>
     (function () {
       try {
@@ -64,6 +70,16 @@
   </header>
 
   <main>
+    <div id="active-demo" class="surface-panel demo-bar" hidden>
+      <div class="demo-bar-meta">
+        <strong id="active-demo-name"></strong>
+        <span id="active-demo-desc" class="field-note"></span>
+      </div>
+      <div class="demo-bar-actions">
+        <div id="demo-quick-switch" class="ui-segmented" role="group" aria-label="Switch demo scenario"></div>
+        <button type="button" id="resume-project" class="btn btn-secondary btn-small" hidden>Resume your project</button>
+      </div>
+    </div>
     <section id="tool-walkthrough" class="surface-panel" aria-labelledby="walkthrough-step-title" hidden>
       <div class="walkthrough-header">
         <div>
@@ -87,7 +103,8 @@
         <button type="button" id="new-project" class="btn btn-secondary btn-small" disabled>New Project</button>
         <button type="button" id="open-project" class="btn btn-secondary btn-small" disabled>Open Project</button>
         <button type="button" id="save-project" class="btn btn-secondary btn-small" disabled>Save Project</button>
-        <button type="button" id="load-sample" class="btn btn-primary btn-small" disabled>Load Sample Market</button>
+        <label class="inline-field">Demo scenario <select id="demo-scenario" disabled></select></label>
+        <button type="button" id="load-sample" class="btn btn-primary btn-small" disabled>Open Demo</button>
       </div>
       <p id="project-status" class="field-note" role="status"></p>
       <dialog id="project-dialog" aria-labelledby="project-dialog-title">
@@ -111,23 +128,60 @@
 
       <div class="import">
         <div>
-          <p>Choose an MLS or market CSV for this project. All analysis stays local in your browser.</p>
+          <p>Choose a file, drop it anywhere, or paste rows from Excel or your MLS. Analysis stays in your browser.</p>
         </div>
         <div class="csv-picker">
           <button type="button" id="choose-csv" class="btn btn-primary btn-small" disabled>Choose File</button>
+          <button type="button" id="paste-import" class="btn btn-secondary btn-small">Paste from Excel / MLS</button>
+          <button type="button" id="edit-mapping" class="btn btn-secondary btn-small" disabled>Edit Column Mapping</button>
           <span id="active-csv-name" aria-live="polite">No file chosen</span>
-          <input id="csv" type="file" accept=".csv,text/csv" hidden disabled>
+          <input id="csv" type="file" accept=".csv,.tsv,.txt,.market-project.json" hidden disabled>
         </div>
       </div>
+      <dialog id="paste-dialog" aria-labelledby="paste-title">
+        <form method="dialog" class="modal-body">
+          <h2 id="paste-title">Paste from Excel / MLS</h2>
+          <label>Paste rows including the column headers<textarea id="paste-data" rows="8" autofocus></textarea></label>
+          <div class="model-controls"><button class="btn btn-primary" value="apply">Inspect rows</button><button class="btn btn-secondary" value="cancel">Cancel</button></div>
+        </form>
+      </dialog>
+      <dialog id="mapping-dialog" aria-labelledby="mapping-title">
+        <form method="dialog" class="modal-body">
+          <h2 id="mapping-title">Column &amp; Status Mapper</h2>
+          <label>Delimiter <select id="mapping-delimiter"><option value=",">Comma</option><option value="&#9;">Tab</option><option value=";">Semicolon</option></select></label>
+          <div id="mapping-fields"></div>
+          <label><input type="checkbox" id="mapping-all"> All rows are closed sales</label>
+          <fieldset id="mapping-statuses"><legend>Include statuses</legend></fieldset>
+          <label>Numeric lot unit <select id="mapping-lot"><option value="">Choose unit</option><option value="sf">Square feet</option><option value="acres">Acres</option></select></label>
+          <span id="mapping-lot-hint" class="field-note"></span>
+          <h3>Parsed preview (first five rows)</h3>
+          <div class="mapping-preview"><table><thead><tr><th>Result</th><th>Address</th><th>Sale date</th><th>Sale price</th><th>Status</th><th>Lot SF</th></tr></thead><tbody></tbody></table></div>
+          <p id="mapping-summary" role="status"></p>
+          <div class="model-controls"><button id="mapping-confirm" value="apply" class="btn btn-primary">Apply mapping</button><button value="cancel" class="btn btn-secondary">Cancel</button></div>
+        </form>
+      </dialog>
+      <section id="census-panel" hidden>
+        <h3>Geocode Missing Addresses (U.S. Census Batch)</h3>
+        <p id="census-summary" class="field-note" role="status"></p>
+        <p>Export address rows, upload each file using the <a href="https://geocoding.geo.census.gov/geocoder/locations/addressbatch?form" target="_blank" rel="noopener noreferrer">U.S. Census batch form</a>, then drop its results here. Each file contains only an opaque ID, street, city, state, and ZIP.</p>
+        <div class="model-controls">
+          <button type="button" id="census-export" class="btn btn-secondary btn-small">Export Census Batch CSV</button>
+          <button type="button" id="census-upload" class="btn btn-secondary btn-small">Upload GeocodeResults.csv</button>
+          <button type="button" id="census-unmatched" class="btn btn-secondary btn-small" hidden>Download Unmatched CSV</button>
+          <input type="file" id="census-file" accept=".csv,text/csv" hidden>
+        </div>
+        <div id="census-parts" class="model-controls"></div>
+        <p id="census-quality" class="field-note" role="status"></p>
+      </section>
       <p id="status" role="status">Loading synthetic sample market…</p>
       <div class="model-controls map-file-actions">
-        <button type="button" id="retrieve-maps" class="btn btn-secondary btn-small" disabled>Retrieve Maps</button>
-        <button type="button" id="save-map-file" class="btn btn-secondary btn-small" disabled>Save Map File</button>
+        <button type="button" id="retrieve-maps" class="btn btn-secondary btn-small" disabled>Locate by ZIP with county GIS &amp; load map</button>
+        <button type="button" id="save-map-file" class="btn btn-secondary btn-small" disabled>Save Offline Map Pack</button>
         <button type="button" id="open-map-file" class="btn btn-secondary btn-small">Open Saved Map</button>
         <input id="map-file" type="file" accept=".json,application/json" hidden>
         <progress id="map-progress" aria-label="Retrieving map" hidden></progress>
       </div>
-      <p id="map-file-status" class="field-note" role="status">Retrieve an area online (US USGS Streets &amp; Aerial), or open a saved map file offline.</p>
+      <p id="map-file-status" class="field-note" role="status">Open a saved map offline, or use the Map toolbar to load imagery for the visible area.</p>
       <div id="report"></div>
     </section>
 
@@ -143,6 +197,8 @@
         <button type="button" id="find-subject-address" class="btn btn-secondary btn-small">Find Address</button>
       </div>
       <p id="subject-address-status" class="field-note" role="status"></p>
+      <button type="button" id="online-subject-address" class="btn btn-secondary btn-small" hidden>Search OpenStreetMap (sends address online)</button>
+      <p id="online-address-note" class="field-note" hidden>When opened from a local file, browsers omit the Referer header. OpenStreetMap may reject the request.</p>
       <ul id="subject-address-results" aria-label="Address matches" hidden></ul>
     </section>
 
@@ -204,6 +260,12 @@
             </div>
             <svg id="trend-plot" class="trend-plot" viewBox="0 0 930 360" role="img"></svg>
             <p id="trend-caption" class="trend-caption"></p>
+            <div class="chart-actions">
+              <button type="button" class="btn btn-secondary btn-small" data-exhibit="trend-plot">Print / Save Exhibit</button>
+              <button type="button" class="btn btn-secondary btn-small" data-narrative="trend-plot">Copy Narrative</button>
+              <button type="button" class="btn btn-secondary btn-small" data-chart-png="trend-plot">Copy Chart PNG (2×)</button>
+              <span class="field-note" role="status"></span>
+            </div>
           </article>
           <article class="trend-card" id="trend-secondary">
             <div class="trend-card-heading">
@@ -213,6 +275,12 @@
             </div>
             <svg id="trend-secondary-plot" class="trend-plot" viewBox="0 0 930 360" role="img"></svg>
             <p id="trend-secondary-caption" class="trend-caption"></p>
+            <div class="chart-actions">
+              <button type="button" class="btn btn-secondary btn-small" data-exhibit="trend-secondary-plot">Print / Save Exhibit</button>
+              <button type="button" class="btn btn-secondary btn-small" data-narrative="trend-secondary-plot">Copy Narrative</button>
+              <button type="button" class="btn btn-secondary btn-small" data-chart-png="trend-secondary-plot">Copy Chart PNG (2×)</button>
+              <span class="field-note" role="status"></span>
+            </div>
           </article>
         </div>
       </div>
@@ -232,21 +300,29 @@
           <h3>Sale price distribution</h3>
           <p id="shape-price-summary" class="field-note"></p>
           <svg id="shape-price-plot" viewBox="0 0 470 222" role="img" aria-label="Histogram of closed sale prices"></svg>
+          <button type="button" class="btn btn-secondary btn-small" data-chart-png="shape-price-plot">Copy Chart PNG (2×)</button>
+          <span class="field-note" role="status"></span>
         </article>
         <article>
           <h3>Sale price per SF distribution</h3>
           <p id="shape-per-sf-summary" class="field-note"></p>
           <svg id="shape-per-sf-plot" viewBox="0 0 470 222" role="img" aria-label="Histogram of sale price per square foot"></svg>
+          <button type="button" class="btn btn-secondary btn-small" data-chart-png="shape-per-sf-plot">Copy Chart PNG (2×)</button>
+          <span class="field-note" role="status"></span>
         </article>
         <article>
           <h3>Living area distribution</h3>
           <p id="shape-living-summary" class="field-note"></p>
           <svg id="shape-living-plot" viewBox="0 0 470 222" role="img" aria-label="Histogram of living area"></svg>
+          <button type="button" class="btn btn-secondary btn-small" data-chart-png="shape-living-plot">Copy Chart PNG (2×)</button>
+          <span class="field-note" role="status"></span>
         </article>
         <article>
           <h3>Lot size distribution</h3>
           <p id="shape-lot-summary" class="field-note"></p>
           <svg id="shape-lot-plot" viewBox="0 0 470 222" role="img" aria-label="Histogram of lot size"></svg>
+          <button type="button" class="btn btn-secondary btn-small" data-chart-png="shape-lot-plot">Copy Chart PNG (2×)</button>
+          <span class="field-note" role="status"></span>
         </article>
       </div>
       <p id="shape-note" class="field-note"></p>
@@ -254,6 +330,12 @@
 
     <section id="map-panel" class="surface-panel" aria-labelledby="map-tab" hidden>
       <div id="map-toolbar" class="model-controls">
+        <button type="button" id="load-us-basemap" class="btn btn-primary btn-small">Load U.S. Basemap (USGS)</button>
+        <button type="button" id="save-viewport-map" class="btn btn-secondary btn-small" disabled>Save Offline Map Pack</button>
+        <div>
+          <button type="button" class="btn btn-secondary btn-small" id="copy-map-png" data-chart-png="sales-map" disabled>Copy Map PNG (2×)</button>
+          <span class="field-note" role="status"></span>
+        </div>
         <div id="comp-controls" hidden>
           <label class="inline-field">Number of comps <input id="comp-count" class="universal-text-input" type="number" min="1" max="30" step="1" value="6"></label>
           <label class="comp-slider-field"><span>Distance <output for="comp-distance"></output></span><input id="comp-distance" type="range" min="0" max="100" value="33"></label>
@@ -262,7 +344,9 @@
         </div>
         <label class="inline-field">Color by <select id="map-metric"><option value="price">Sale price</option><option value="per-sf">Sale price per SF</option><option value="lot">Lot size</option><option value="year">Year built</option><option value="living">Living area</option><option value="dom">Days on market</option><option value="original-list-ratio">Sale price / original list price</option></select></label>
       </div>
+      <p class="field-note map-privacy-note">Tile requests share this viewport with USGS and, in Aerial view, U.S. Census. Offline packs keep the loaded view, up to 64 images and 6 MB.</p>
       <div id="map-legend" aria-label="Map color bands"></div>
+      <p id="live-map-status" class="field-note" role="status"></p>
       <div class="map-viewport">
         <svg id="sales-map" viewBox="0 0 1440 900" role="img" aria-label="Map of filtered closed sales"></svg>
         <div class="map-corner-controls">
@@ -278,7 +362,7 @@
       </div>
       <p id="comp-priority-note" class="field-note" hidden>More priority points give a factor more influence. <strong id="comp-weight-status" role="status"></strong></p>
       <p id="map-summary" class="field-note" role="status"></p>
-      <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import" class="btn btn-secondary btn-small">Open Import</button> to retrieve USGS street/aerial basemap tiles online or open a saved map file.</p>
+      <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import" class="btn btn-secondary btn-small">Open Import</button> to locate missing addresses or open a saved offline map.</p>
       <div id="comp-results" class="comp-results" hidden>
         <table aria-label="Ranked comparable sales">
           <thead><tr><th scope="col">Rank</th><th scope="col">Sale</th><th scope="col">Sale price</th><th scope="col">Distance</th><th scope="col">Closed</th><th scope="col">Living area difference</th><th scope="col">Score</th></tr></thead>
@@ -333,6 +417,8 @@
       <div class="modal-body">
         <button type="button" id="start-walkthrough" class="btn btn-primary btn-small">Start Walkthrough</button>
         <dl id="page-help-topics"></dl>
+        <h3>Privacy &amp; Network Allowlist</h3>
+        <p>Imports, analyses and drafts stay in this browser. USGS basemaps and Census road overlays request the visible map area after you enable a basemap or explore a demo map. Find Address can query matching Sonoma, Marin or Napa county GIS services. The separate OpenStreetMap search sends the entered address to Nominatim. Census batch matching uses the address file you choose to upload on the Census website.</p>
       </div>
     </dialog>
 
@@ -344,6 +430,23 @@
       </span>
     </footer>
   </main>
+  <section id="market-exhibit" aria-label="Printable market conditions exhibit">
+    <h1>Market Conditions Exhibit</h1>
+    <h2 id="exhibit-project"></h2>
+    <h3 id="exhibit-measure"></h3>
+    <div id="exhibit-chart"></div>
+    <p id="exhibit-models"></p>
+    <p id="exhibit-narrative"></p>
+    <p id="exhibit-verification"></p>
+    <footer>willslab.ai/marketslab</footer>
+  </section>
+  <dialog id="narrative-dialog" aria-labelledby="narrative-title">
+    <div class="modal-header"><h2 id="narrative-title">Copy Narrative</h2></div>
+    <div class="modal-body">
+      <label>Select and copy this paragraph<textarea id="narrative-text" rows="6" readonly></textarea></label>
+      <form method="dialog"><button type="submit" class="btn btn-secondary btn-small">Close</button></form>
+    </div>
+  </dialog>
   <!-- INLINE_SCRIPTS -->
 </body>
 </html>
