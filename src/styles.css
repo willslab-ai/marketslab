@@ -1287,6 +1287,7 @@ section.surface-panel {
   overflow: hidden;
   border: 1px solid var(--color-border-primary);
   background: var(--color-bg-primary);
+  touch-action: none;
 }
 
 #sales-map {
@@ -1296,6 +1297,9 @@ section.surface-panel {
   max-height: 64vh;
   background: var(--color-bg-primary);
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #map-legend {
@@ -1340,6 +1344,7 @@ section.surface-panel {
   display: grid;
   gap: 6px;
   color: var(--color-text-primary);
+  touch-action: manipulation;
 }
 
 .map-layer-control { position: relative; }

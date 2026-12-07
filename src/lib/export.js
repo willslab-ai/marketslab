@@ -66,6 +66,8 @@ export async function chartPng(svg) {
     const computed = getComputedStyle(node);
     for (const property of chartPaintProperties) {
       const value = computed.getPropertyValue(property);
+      // Preserve native SVG filter attributes if WebKit reports computed CSS filter as none.
+      if (property === 'filter' && (!value || value === 'none') && node.hasAttribute('filter')) continue;
       // A browser may resolve a local SVG paint or clipping reference to the page URL.
       copies[i].style.setProperty(property, localChartPaint(value));
     }

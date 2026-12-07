@@ -684,9 +684,15 @@ function mapNode(tag, attributes) {
   return node;
 }
 
+function basemapFilterId(theme, layer) {
+  return 'basemap-tone-' + theme + '-' + layer;
+}
+
 function mapTile(layer, attributes) {
   const image = mapNode('image', attributes);
-  if (basemapFilterStages(activeTheme, layer).length) image.setAttribute('filter', 'url(#basemap-tone)');
+  if (basemapFilterStages(activeTheme, layer).length) {
+    image.setAttribute('filter', 'url(#' + basemapFilterId(activeTheme, layer) + ')');
+  }
   return image;
 }
 
@@ -844,21 +850,36 @@ mapSvg.addEventListener(
 );
 
 mapSvg.addEventListener('dragstart', (event) => event.preventDefault());
-// Safari also dispatches proprietary gesture events. Cancel them only inside
-// the map and leave ordinary taps (including synthetic clicks) alone.
+// Safari also dispatches proprietary gesture events and may still pinch-zoom
+// the page unless multi-touch touchmove is prevented inside the map.
 for (const type of ['gesturestart', 'gesturechange']) {
   mapSvg.addEventListener(type, event => event.preventDefault(), { passive: false });
 }
+mapSvg.addEventListener(
+  'touchmove',
+  (event) => {
+    if (event.touches.length > 1 || mapView.width < mapWidth) event.preventDefault();
+  },
+  { passive: false }
+);
 mapSvg.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 || (event.pointerType !== 'touch' && (!event.isPrimary || mapView.width === mapWidth))) return;
   const point = mapSurfacePoint(mapSvg.getBoundingClientRect(), event.clientX, event.clientY);
   if (!point) return;
   clearTimeout(motionTimer);
   mapGesture.start(event.pointerId, point, mapView);
-  // Preserve the hit target for taps on sale dots and pins.
-  event.target.setPointerCapture(event.pointerId);
+  // Avoid setPointerCapture on SVG child elements for touch, which can trigger
+  // spurious pointercancel on iOS Safari; document listeners track active touches.
+  if (event.pointerType !== 'touch') {
+    event.preventDefault();
+    try {
+      event.target.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic or non-capturable targets.
+    }
+  }
 });
-mapSvg.addEventListener('pointermove', (event) => {
+document.addEventListener('pointermove', (event) => {
   if (!mapGesture.size) return;
   const point = mapSurfacePoint(mapSvg.getBoundingClientRect(), event.clientX, event.clientY);
   const next = point && mapGesture.move(event.pointerId, point);
@@ -991,7 +1012,8 @@ function drawMapBase() {
   if (stages.length) {
     const defs = mapNode('defs', {});
     const filter = mapNode('filter', {
-      id: 'basemap-tone', filterUnits: 'objectBoundingBox', x: '0%', y: '0%', width: '100%', height: '100%',
+      id: basemapFilterId(activeTheme, mapLayer),
+      filterUnits: 'objectBoundingBox', x: '0%', y: '0%', width: '100%', height: '100%',
       'color-interpolation-filters': 'sRGB'
     });
     for (const stage of stages) filter.append(mapNode('feColorMatrix', stage));
