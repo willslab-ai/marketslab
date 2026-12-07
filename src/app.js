@@ -4,7 +4,8 @@ import {
   getStoredThemeMode,
   saveThemeMode,
   applyThemeMode,
-  getChartColors
+  getChartColors,
+  basemapFilterStages
 } from './lib/theme.js';
 import { positiveNumber, usablePoint, inspectCsv, mappingForHeaders } from './lib/csv.js';
 import { chooseImportMapping } from './lib/import-mapper.js';
@@ -37,6 +38,7 @@ import {
 import {
   mapPackTiles, mapPackBytes, visibleMapImages, makeOfflinePack, mapCoversPoints, nextFeatureOffset, rankFilteredComps
 } from './lib/map-layers.js';
+import { minMapWidth, mapSurfacePoint, boundedMapView, createMapGesture } from './lib/map-viewport.js';
 
 const picker = document.querySelector('#csv');
 const chooseCsv = document.querySelector('#choose-csv');
@@ -648,23 +650,15 @@ const mapSvg = document.querySelector('#sales-map');
 const mapViewport = mapSvg.closest('.map-viewport');
 const mapAssets = { extent: null, locations: Object.create(null) };
 let mapView = { x: 0, y: 0, width: mapWidth, height: mapHeight };
-let mapDrag = null;
+const mapGesture = createMapGesture();
 
-const minMapWidth = mapWidth / 96;
 let mapDetailFrame = 0;
 let motionFrame = 0;
 let motionTimer = 0;
-
-function mapScreenPoint(clientX, clientY) {
-  const bounds = mapSvg.getBoundingClientRect();
-  const scale = Math.min(bounds.width / mapView.width, bounds.height / mapView.height);
-  if (!scale) return null;
-  const left = bounds.left + (bounds.width - mapView.width * scale) / 2;
-  const top = bounds.top + (bounds.height - mapView.height * scale) / 2;
-  return { x: mapView.x + (clientX - left) / scale, y: mapView.y + (clientY - top) / scale, scale };
-}
+let mapMotionPending = false;
 
 function finishMapMotion() {
+  mapMotionPending = false;
   clearTimeout(motionTimer);
   if (motionFrame) cancelAnimationFrame(motionFrame);
   motionFrame = 0;
@@ -673,6 +667,7 @@ function finishMapMotion() {
 }
 
 function scheduleMapMotion() {
+  mapMotionPending = true;
   if (!motionFrame) {
     motionFrame = requestAnimationFrame(() => {
       motionFrame = 0;
@@ -680,13 +675,25 @@ function scheduleMapMotion() {
     });
   }
   clearTimeout(motionTimer);
-  if (!mapDrag) motionTimer = setTimeout(finishMapMotion, 115);
+  if (!mapGesture.size) motionTimer = setTimeout(finishMapMotion, 115);
 }
 
 function mapNode(tag, attributes) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, value] of Object.entries(attributes)) node.setAttribute(k, value);
   return node;
+}
+
+function basemapFilterId(theme, layer) {
+  return 'basemap-tone-' + theme + '-' + layer;
+}
+
+function mapTile(layer, attributes) {
+  const image = mapNode('image', attributes);
+  if (basemapFilterStages(activeTheme, layer).length) {
+    image.setAttribute('filter', 'url(#' + basemapFilterId(activeTheme, layer) + ')');
+  }
+  return image;
 }
 
 function updateMapDetail() {
@@ -708,20 +715,20 @@ function updateMapDetail() {
     }
     for (const [tileKey, [left, top, w, h, href]] of visible) {
       group.append(
-        mapNode('image', {
+        mapTile(layer, {
           x: left,
           y: top,
           width: w,
           height: h,
           href,
           'data-tile': tileKey,
-          class: layer === 'aerial' ? 'aerial-tone' : layer === 'streets' ? 'streets-tone' : '',
           'pointer-events': 'none'
         })
       );
     }
   }
-  scheduleLiveLayer();
+  if (mapMotionPending) refreshLiveLayer();
+  else scheduleLiveLayer();
   drawMapGuides();
 }
 
@@ -798,13 +805,7 @@ function updateMapView() {
 }
 
 function setMapView(x, y, width, moving = false) {
-  const height = (width * mapHeight) / mapWidth;
-  mapView = {
-    x: Math.max(0, Math.min(mapWidth - width, x)),
-    y: Math.max(0, Math.min(mapHeight - height, y)),
-    width,
-    height
-  };
+  mapView = boundedMapView(x, y, width);
   if (moving) scheduleMapMotion();
   else updateMapView();
 }
@@ -837,40 +838,65 @@ fitMapButton.onclick = fitMappedSales;
 mapSvg.addEventListener(
   'wheel',
   (event) => {
-    const focus = mapScreenPoint(event.clientX, event.clientY);
+    const focus = mapSurfacePoint(mapSvg.getBoundingClientRect(), event.clientX, event.clientY);
     if (!focus || !event.deltaY) return;
     event.preventDefault();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 300 : 1);
     const change = Math.max(-0.3, Math.min(0.3, delta * 0.002));
-    zoomMap(Math.exp(change), focus.x, focus.y);
+    const scale = mapView.width / mapWidth;
+    zoomMap(Math.exp(change), mapView.x + focus.x * scale, mapView.y + focus.y * scale);
   },
   { passive: false }
 );
 
 mapSvg.addEventListener('dragstart', (event) => event.preventDefault());
+// Safari also dispatches proprietary gesture events and may still pinch-zoom
+// the page unless multi-touch touchmove is prevented inside the map.
+for (const type of ['gesturestart', 'gesturechange']) {
+  mapSvg.addEventListener(type, event => event.preventDefault(), { passive: false });
+}
+mapSvg.addEventListener(
+  'touchmove',
+  (event) => {
+    if (event.touches.length > 1 || mapView.width < mapWidth) event.preventDefault();
+  },
+  { passive: false }
+);
 mapSvg.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || !event.isPrimary || mapView.width === mapWidth) return;
-  event.preventDefault();
-  const start = mapScreenPoint(event.clientX, event.clientY);
-  if (!start) return;
-  mapDrag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, scale: start.scale, ...mapView };
-  mapSvg.setPointerCapture(event.pointerId);
+  if (event.button !== 0 || (event.pointerType !== 'touch' && (!event.isPrimary || mapView.width === mapWidth))) return;
+  const point = mapSurfacePoint(mapSvg.getBoundingClientRect(), event.clientX, event.clientY);
+  if (!point) return;
+  clearTimeout(motionTimer);
+  mapGesture.start(event.pointerId, point, mapView);
+  // Avoid setPointerCapture on SVG child elements for touch, which can trigger
+  // spurious pointercancel on iOS Safari; document listeners track active touches.
+  if (event.pointerType !== 'touch') {
+    event.preventDefault();
+    try {
+      event.target.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic or non-capturable targets.
+    }
+  }
+});
+document.addEventListener('pointermove', (event) => {
+  if (!mapGesture.size) return;
+  const point = mapSurfacePoint(mapSvg.getBoundingClientRect(), event.clientX, event.clientY);
+  const next = point && mapGesture.move(event.pointerId, point);
+  if (!next || (next.x === mapView.x && next.y === mapView.y && next.width === mapView.width)) return;
+  mapView = next;
   mapSvg.classList.add('is-panning');
+  scheduleMapMotion();
 });
-mapSvg.addEventListener('pointermove', (event) => {
-  if (!mapDrag || event.pointerId !== mapDrag.pointer) return;
-  setMapView(
-    mapDrag.x + (mapDrag.startX - event.clientX) / mapDrag.scale,
-    mapDrag.y + (mapDrag.startY - event.clientY) / mapDrag.scale,
-    mapDrag.width,
-    true
-  );
-});
-mapSvg.addEventListener('lostpointercapture', () => {
-  mapDrag = null;
+// A removed capture target sends lostpointercapture to the document.
+function endMapPointer(event) {
+  if (!mapGesture.end(event.pointerId, mapView) || mapGesture.size) return;
   mapSvg.classList.remove('is-panning');
-  finishMapMotion();
-});
+  if (mapMotionPending) finishMapMotion();
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  document.addEventListener(type, endMapPointer, true);
+}
 
 function projectLocation(point) {
   const { xmin, ymin, xmax, ymax } = mapAssets.extent;
@@ -982,6 +1008,18 @@ function buildCompSelection(filtered) {
 function drawMapBase() {
   const chartColors = getChartColors(activeTheme);
   mapSvg.replaceChildren(mapNode('rect', { width: mapWidth, height: mapHeight, fill: chartColors.mapCanvas }));
+  const stages = basemapFilterStages(activeTheme, mapLayer);
+  if (stages.length) {
+    const defs = mapNode('defs', {});
+    const filter = mapNode('filter', {
+      id: basemapFilterId(activeTheme, mapLayer),
+      filterUnits: 'objectBoundingBox', x: '0%', y: '0%', width: '100%', height: '100%',
+      'color-interpolation-filters': 'sRGB'
+    });
+    for (const stage of stages) filter.append(mapNode('feColorMatrix', stage));
+    defs.append(filter);
+    mapSvg.append(defs);
+  }
   if (!currentMap?.layers[mapLayer]) {
     const grid = mapNode('g', { stroke: chartColors.mapGrid, 'stroke-width': 1, 'pointer-events': 'none' });
     for (let x = 120; x < mapWidth; x += 120) grid.append(mapNode('line', { x1: x, x2: x, y1: 0, y2: mapHeight }));
@@ -2065,8 +2103,8 @@ function refreshLiveLayer() {
   const previous = new Map([...group.children].map(image => [image.dataset.key, image]));
   for (const { layer, url, rect: [x, y, width, height] } of ready) {
     if (previous.delete(url)) continue;
-    const node = mapNode('image', { x, y, width, height, href: liveImages.get(url).href,
-      'data-key': url, class: layer === 'roads' ? '' : layer + '-tone', preserveAspectRatio: 'none' });
+    const node = mapTile(layer, { x, y, width, height, href: liveImages.get(url).href,
+      'data-key': url, preserveAspectRatio: 'none' });
     if (layer === 'roads') group.append(node);
     else group.insertBefore(node, group.querySelector('[data-overlay]'));
     if (layer === 'roads') node.dataset.overlay = 'true';

@@ -49,6 +49,11 @@ const chartPaintProperties = [
   'text-anchor', 'dominant-baseline', 'paint-order', 'clip-path', 'stop-color', 'stop-opacity'
 ];
 
+export function localChartPaint(value) {
+  // A quoted file URL may contain literal parentheses in its directory name.
+  return value.replace(/url\((?:"[^"]*#|'[^']*#|[^()"'\s]*#)([^"'\s)]+)["']?\)/g, 'url(#$1)');
+}
+
 export async function chartPng(svg) {
   const copy = svg.cloneNode(true);
   const originals = [svg, ...svg.querySelectorAll('*')];
@@ -61,8 +66,10 @@ export async function chartPng(svg) {
     const computed = getComputedStyle(node);
     for (const property of chartPaintProperties) {
       const value = computed.getPropertyValue(property);
+      // Preserve native SVG filter attributes if WebKit reports computed CSS filter as none.
+      if (property === 'filter' && (!value || value === 'none') && node.hasAttribute('filter')) continue;
       // A browser may resolve a local SVG paint or clipping reference to the page URL.
-      copies[i].style.setProperty(property, value.replace(/url\(["']?[^)]*#([^"'\s)]+)["']?\)/g, 'url(#$1)'));
+      copies[i].style.setProperty(property, localChartPaint(value));
     }
     if (node.localName === 'circle') copies[i].style.setProperty('r', computed.getPropertyValue('r'));
   });

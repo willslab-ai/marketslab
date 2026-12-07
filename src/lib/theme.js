@@ -1,6 +1,33 @@
 export const THEME_MODES = ['dark', 'light', 'cyber'];
 export const THEME_STORAGE_KEY = 'marketslab-theme-mode';
 
+// Native SVG color primitives, in the original CSS filter order. Keep the
+// stages separate so out-of-gamut colors clamp between operations.
+function rgbTransfer(slope, offset) {
+  return { type: 'matrix', values: [
+    slope, 0, 0, 0, offset, 0, slope, 0, 0, offset, 0, 0, slope, 0, offset, 0, 0, 0, 1, 0
+  ].join(' ') };
+}
+const invert = amount => rgbTransfer(1 - 2 * amount, amount);
+const brightness = amount => rgbTransfer(amount, 0);
+const contrast = amount => rgbTransfer(amount, (1 - amount) / 2);
+const saturate = values => ({ type: 'saturate', values });
+const hueRotate = values => ({ type: 'hueRotate', values });
+const sepia = { type: 'matrix', values: '.393 .769 .189 0 0 .349 .686 .168 0 0 .272 .534 .131 0 0 0 0 0 1 0' };
+const aerialTone = [brightness(0.95), contrast(1.14), saturate(1.16)];
+const basemapTones = {
+  light: { aerial: aerialTone },
+  dark: { streets: [invert(0.9), hueRotate(180), brightness(0.92), contrast(1.06), saturate(0.85)], aerial: aerialTone },
+  cyber: {
+    streets: [invert(0.94), sepia, hueRotate(82), saturate(2.6), brightness(0.68), contrast(1.22)],
+    aerial: [saturate(0.4), sepia, hueRotate(78), saturate(2.4), brightness(0.65), contrast(1.25)]
+  }
+};
+
+export function basemapFilterStages(theme, layer) {
+  return basemapTones[theme]?.[layer] ?? [];
+}
+
 export const THEME_LABELS = {
   dark: 'Dark',
   light: 'Light',
