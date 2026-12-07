@@ -1441,22 +1441,6 @@ section.surface-panel {
   cursor: not-allowed;
 }
 
-.aerial-tone {
-  filter: brightness(0.95) contrast(1.14) saturate(1.16);
-}
-
-:root[data-theme="dark"] .streets-tone {
-  filter: invert(0.9) hue-rotate(180deg) brightness(0.92) contrast(1.06) saturate(0.85);
-}
-
-:root[data-theme="cyber"] .streets-tone {
-  filter: invert(0.94) sepia(1) hue-rotate(82deg) saturate(2.6) brightness(0.68) contrast(1.22);
-}
-
-:root[data-theme="cyber"] .aerial-tone {
-  filter: grayscale(0.6) sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.65) contrast(1.25);
-}
-
 /* Comp Suggester controls & table */
 #comp-controls {
   display: flex;

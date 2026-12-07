@@ -69,3 +69,30 @@ test('third contact leaves the active pair stable and can replace a canceled con
   assert.deepEqual(gesture.move(3, point(1150, 400)), zoomed);
   assert.ok(gesture.move(3, point(1250, 400)).width < zoomed.width);
 });
+
+test('adding a second finger to a moving one-finger pan anchors at the current view', () => {
+  const gesture = createMapGesture();
+  gesture.start(1, point(120, 90), half);
+  const moved = gesture.move(1, point(180, 110));
+  assert.deepEqual(moved, { ...half, x: 330, y: 215 });
+  gesture.start(2, point(300, 110), moved);
+  assert.deepEqual(gesture.move(2, point(300, 110)), moved);
+  const zoomed = gesture.move(2, point(420, 110));
+  assert.deepEqual(zoomed, { x: 375, y: 242.5, width: 360, height: 225 });
+  gesture.end(2, zoomed);
+  // An implicit capture loss can follow the matching pointerup.
+  assert.equal(gesture.end(2, zoomed), false);
+  assert.deepEqual(gesture.move(1, point(140, 110)), { ...zoomed, x: 385 });
+});
+
+test('contacts can meet, return to full extent, separate again, and start a fresh gesture', () => {
+  const gesture = createMapGesture();
+  gesture.start(11, point(500, 400), half);
+  gesture.start(12, point(650, 400), half);
+  assert.deepEqual(gesture.move(12, point(500, 400)), full);
+  assert.deepEqual(gesture.move(12, point(650, 400)), half);
+  assert.ok(gesture.end(12, half));
+  assert.ok(gesture.end(11, half));
+  gesture.start(11, point(0, 0), full);
+  assert.deepEqual(gesture.move(11, point(0, 0)), full);
+});

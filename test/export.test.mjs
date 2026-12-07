@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fitPolynomial, verificationFit, dayMs } from '../src/lib/stats.js';
-import { fittedRates, marketNarrative, trendFitsAgree } from '../src/lib/export.js';
+import { fittedRates, marketNarrative, trendFitsAgree, localChartPaint } from '../src/lib/export.js';
+
+test('exported map paint references resolve inside the standalone SVG, including from offline folders with parentheses', () => {
+  assert.equal(localChartPaint('url("file:///Users/test/Maps%20(offline)/marketslab.html#basemap-tone")'), 'url(#basemap-tone)');
+  assert.equal(localChartPaint("url('https://example.test/map?case=demo#map-dot-halo-2')"), 'url(#map-dot-halo-2)');
+  assert.equal(localChartPaint('url(#basemap-tone)'), 'url(#basemap-tone)');
+  assert.equal(localChartPaint('rgb(210, 220, 230)'), 'rgb(210, 220, 230)');
+});
 
 test('exhibit uses net polynomial endpoint rates, the included dates and the active filters', () => {
   const points = [100, 180, 120].map((price, i) => ({ date: Date.UTC(2026, 0, 1) + i * 30 * dayMs, price }));

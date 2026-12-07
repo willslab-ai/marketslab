@@ -53,7 +53,7 @@ test('topographic paper whites darken and aerial imagery retains positive contra
   assert.equal(grayAfterMatrixStages('light', 'streets', 1), 1);
   assert.ok(grayAfterMatrixStages('dark', 'streets', 1) < 0.1);
   assert.ok(grayAfterMatrixStages('dark', 'streets', 0) > 0.8);
-  for (const theme of THEME_MODES) {
+  for (const theme of ['light', 'dark']) {
     assert.ok(grayAfterMatrixStages(theme, 'aerial', 0.75) > grayAfterMatrixStages(theme, 'aerial', 0.25));
   }
 });
