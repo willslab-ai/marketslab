@@ -1,3 +1,10 @@
+import {
+  THEME_MODES,
+  getStoredThemeMode,
+  saveThemeMode,
+  applyThemeMode,
+  getChartColors
+} from './lib/theme.js';
 import { positiveNumber, usablePoint, inspectCsv } from './lib/csv.js';
 import {
   dayMs,
@@ -57,6 +64,49 @@ const cutoffs = [];
 const segmentPriceCutoffs = [];
 let pendingDraw = false;
 let preferredView = 'import';
+let activeTheme = applyThemeMode(getStoredThemeMode());
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+
+function syncThemeSwitcher() {
+  for (const button of themeButtons) {
+    const selected = button.dataset.themeChoice === activeTheme;
+    button.setAttribute('aria-checked', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+}
+
+function setTheme(mode) {
+  activeTheme = applyThemeMode(mode);
+  saveThemeMode(activeTheme);
+  syncThemeSwitcher();
+  if (sales.length) {
+    if (preferredView === 'trend') drawTrend();
+    if (preferredView === 'shape') drawMarketShape();
+    if (preferredView === 'map' || preferredView === 'comps') {
+      compSceneLayer = undefined;
+      drawMarketMap();
+    }
+  }
+  if (verificationDialog?.open && verificationSnapshot) renderTrendVerification();
+}
+
+syncThemeSwitcher();
+for (const button of themeButtons) {
+  button.addEventListener('click', () => setTheme(button.dataset.themeChoice));
+  button.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const currentIndex = THEME_MODES.indexOf(activeTheme);
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? THEME_MODES.length - 1
+          : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + THEME_MODES.length) % THEME_MODES.length;
+    setTheme(THEME_MODES[nextIndex]);
+    themeButtons[nextIndex]?.focus();
+  });
+}
 
 const subjectPanel = document.querySelector('#subject-panel');
 const subjectTab = document.querySelector('#subject-tab');
@@ -466,6 +516,7 @@ function drawHistogram(id, values, { label, unit: histUnit, subject }) {
     svg.append(node);
     return node;
   }
+  const colors = getChartColors(activeTheme);
   const low = boundary(0), high = boundary(counts.length);
   const x = (value) => 48 + 390 * (log ? Math.log2(value / low) / counts.length : (value - low) / (high - low));
   const width = 390 / counts.length;
@@ -474,7 +525,7 @@ function drawHistogram(id, values, { label, unit: histUnit, subject }) {
   const top = Math.ceil(peak / tick) * tick;
   for (let c = 0; c <= top; c += tick) {
     const y = 172 - (143 * c) / top;
-    mark('line', { x1: 48, x2: 438, y1: y, y2: y, stroke: '#ddd7ca' });
+    mark('line', { x1: 48, x2: 438, y1: y, y2: y, stroke: colors.grid });
     mark('text', { x: 41, y: y + 4, 'text-anchor': 'end' }, String(c));
   }
   counts.forEach((c, index) => {
@@ -485,7 +536,8 @@ function drawHistogram(id, values, { label, unit: histUnit, subject }) {
       y: 172 - height,
       width: Math.max(0.5, width - Math.min(2, width / 4)),
       height,
-      fill: '#253c54'
+      rx: 1.5,
+      fill: colors.bar
     });
     const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
     title.textContent = format(boundary(index)) + '–' + format(boundary(index + 1)) + ': ' + c + ' sales';
@@ -523,8 +575,8 @@ function drawHistogram(id, values, { label, unit: histUnit, subject }) {
     const anchor = position > 400 ? 'end' : position < 86 ? 'start' : 'middle';
     mark('text', { x: position, y, 'text-anchor': anchor, style: 'fill:' + color + ';font-weight:700' }, title);
   }
-  if (showMedian.checked) reference(median, 'Median', '#14784a', 16, '5 3');
-  if (marker) reference(subject, 'Subject', '#c5410e', showMedian.checked ? 29 : 16);
+  if (showMedian.checked) reference(median, 'Median', colors.median, 16, '5 3');
+  if (marker) reference(subject, 'Subject', colors.subject, showMedian.checked ? 29 : 16);
 }
 
 function drawMarketShape() {
@@ -653,7 +705,7 @@ function updateMapDetail() {
           height: h,
           href,
           'data-tile': tileKey,
-          class: layer === 'aerial' ? 'aerial-tone' : '',
+          class: layer === 'aerial' ? 'aerial-tone' : layer === 'streets' ? 'streets-tone' : '',
           'pointer-events': 'none'
         })
       );
@@ -723,7 +775,7 @@ function updateMapView() {
   const zoomSteps = Math.log2(mapWidth / mapView.width);
   const growth = Math.min(1.65, 1 + zoomSteps * 0.16);
   mapSvg.style.setProperty('--map-dot-scale', (growth * mapView.width) / mapWidth);
-  mapSvg.style.setProperty('--map-halo-opacity', Math.max(0, Math.min(0.5, (zoomSteps - 0.65) * 0.14)));
+  mapSvg.style.setProperty('--map-halo-opacity', Math.max(0.32, Math.min(0.66, 0.32 + zoomSteps * 0.14)));
   for (const pin of mapSvg.querySelectorAll('[data-pin-point]')) sizeCompPin(pin);
   mapSvg.classList.toggle('can-pan', mapView.width < mapWidth);
   scheduleMapDetail();
@@ -806,9 +858,22 @@ function projectLocation(point) {
   return [((east - xmin) / (xmax - xmin)) * mapWidth, ((ymax - north) / (ymax - ymin)) * mapHeight];
 }
 
+function activeMapExtent() {
+  if (currentMap?.extent) return currentMap.extent;
+  const points = [];
+  for (const sale of sales) {
+    const loc = sale.location ?? projectGeocodes[addressKey(sale.address)];
+    if (usablePoint(loc)) points.push(loc);
+  }
+  const subj = projectGeocodes[addressKey(subjectPostalAddress())];
+  if (usablePoint(subj)) points.push(subj);
+  return points.length ? extentFor(points) : null;
+}
+
 function compSubjectLocation(addrKey) {
   const point = projectGeocodes[addrKey];
-  return currentMap && usablePoint(point) && insideExtent(point, currentMap.extent) ? point : null;
+  const extent = activeMapExtent();
+  return extent && usablePoint(point) && insideExtent(point, extent) ? point : null;
 }
 
 function requestedCompCount() {
@@ -821,7 +886,8 @@ function sizeCompPin(pin) {
   pin.setAttribute('transform', 'translate(' + pin.dataset.pinPoint + ') scale(' + scale + ')');
 }
 
-function drawCompPin(layer, point, label, color, description) {
+function drawCompPin(layer, point, label, color, textColor, description) {
+  const chartColors = getChartColors(activeTheme);
   const pin = mapNode('g', { 'data-pin-point': point.join(' '), 'aria-label': description });
   const title = mapNode('title', {});
   title.textContent = description;
@@ -830,16 +896,16 @@ function drawCompPin(layer, point, label, color, description) {
     mapNode('path', {
       d: 'M0 0 C-3-5-13-13-13-22 A13 13 0 1 1 13-22 C13-13 3-5 0 0Z',
       fill: color,
-      stroke: '#fffaf0',
+      stroke: chartColors.pinStroke,
       'stroke-width': 2
     })
   );
   const text = mapNode('text', {
     y: -22,
-    fill: 'white',
+    fill: textColor,
     'text-anchor': 'middle',
     'dominant-baseline': 'central',
-    'font-family': 'system-ui',
+    'font-family': 'Inter, system-ui, sans-serif',
     'font-size': 13,
     'font-weight': 700,
     'pointer-events': 'none'
@@ -915,8 +981,15 @@ function buildCompSelection(mapped) {
 }
 
 function drawMapBase() {
-  mapSvg.replaceChildren(mapNode('rect', { width: mapWidth, height: mapHeight, fill: '#e8ebeb' }));
-  if (!currentMap?.layers[mapLayer]) return;
+  const chartColors = getChartColors(activeTheme);
+  mapSvg.replaceChildren(mapNode('rect', { width: mapWidth, height: mapHeight, fill: chartColors.mapCanvas }));
+  if (!currentMap?.layers[mapLayer]) {
+    const grid = mapNode('g', { stroke: chartColors.mapGrid, 'stroke-width': 1, 'pointer-events': 'none' });
+    for (let x = 120; x < mapWidth; x += 120) grid.append(mapNode('line', { x1: x, x2: x, y1: 0, y2: mapHeight }));
+    for (let y = 100; y < mapHeight; y += 100) grid.append(mapNode('line', { x1: 0, x2: mapWidth, y1: y, y2: y }));
+    mapSvg.append(grid);
+    return;
+  }
   const base = mapNode('g', { id: 'retrieved-base', 'pointer-events': 'none' });
   base.append(mapNode('g', { 'data-layer': mapLayer }));
   if (mapLayer === 'aerial' && currentMap.layers.roads) base.append(mapNode('g', { 'data-layer': 'roads' }));
@@ -927,6 +1000,7 @@ function drawMapBase() {
 function drawCompResults() {
   const pins = mapSvg.querySelector('#comp-pins');
   if (!pins) return;
+  const chartColors = getChartColors(activeTheme);
   const comp = buildCompSelection(compMappedSales);
   mappedPositions = comp.ranked.map((item) => item.position);
   if (comp.subjectPoint) mappedPositions.push(comp.subjectPoint);
@@ -934,17 +1008,27 @@ function drawCompResults() {
   document.querySelector('#map-summary').textContent = comp.status;
   pins.replaceChildren();
   comp.ranked.forEach((item, index) =>
-    drawCompPin(pins, item.position, String(index + 1), '#c5410e', 'Comparable ' + (index + 1) + ' · ' + item.sale.street)
+    drawCompPin(
+      pins,
+      item.position,
+      String(index + 1),
+      chartColors.compPin,
+      chartColors.compPinText,
+      'Comparable ' + (index + 1) + ' · ' + item.sale.street
+    )
   );
-  if (comp.subjectPoint) drawCompPin(pins, comp.subjectPoint, 'S', '#253c54', 'Subject');
+  if (comp.subjectPoint) {
+    drawCompPin(pins, comp.subjectPoint, 'S', chartColors.subjectPin, chartColors.subjectPinText, 'Subject');
+  }
 }
 
 function drawCompMap(mapped) {
   let dots = mapSvg.querySelector('#comp-background-sales');
+  const chartColors = getChartColors(activeTheme);
   if (!dots || compSceneLayer !== mapLayer) {
     drawMapBase();
     compSceneLayer = mapLayer;
-    dots = mapNode('g', { id: 'comp-background-sales', fill: '#526072', opacity: 0.68, 'aria-hidden': 'true' });
+    dots = mapNode('g', { id: 'comp-background-sales', fill: chartColors.compBackgroundDot, opacity: 0.62, 'aria-hidden': 'true' });
     mapSvg.append(dots, mapNode('g', { id: 'comp-pins' }));
     mapSvg.setAttribute('aria-label', 'Map of filtered sales, the subject, and ranked comparable sales');
     updateMapView();
@@ -1018,7 +1102,8 @@ function drawMarketMap() {
     .map((item) => item.value)
     .filter(Number.isFinite)
     .sort((a, b) => a - b);
-  const colors = ['#213c72', '#3e6da9', '#7b9db9', '#e28848', '#ac320c'];
+  const chartColors = getChartColors(activeTheme);
+  const colors = chartColors.mapBands;
   const edges = [...new Set(values.length ? [0, 1, 2, 3, 4].map((index) => values[Math.floor(((values.length - 1) * index) / 5)]) : [])];
   legend.replaceChildren();
   function legendItem(color, text) {
@@ -1026,6 +1111,7 @@ function drawMarketMap() {
     item.className = 'map-legend-item';
     const chip = document.createElement('i');
     chip.style.backgroundColor = color;
+    chip.style.color = color;
     item.append(chip, document.createTextNode(text));
     legend.append(item);
   }
@@ -1033,7 +1119,7 @@ function drawMarketMap() {
     legendItem(colors[index], index + 1 < edges.length ? formatValue(edge) + '–<' + formatValue(edges[index + 1]) : formatValue(edge) + '+')
   );
   const missing = mapped.length - values.length;
-  if (missing) legendItem('#767b81', 'No value');
+  if (missing) legendItem(chartColors.mapMissing, 'No value');
   document.querySelector('#map-summary').textContent =
     mapped.length.toLocaleString() +
     ' of ' +
@@ -1046,7 +1132,7 @@ function drawMarketMap() {
   mapSvg.setAttribute('aria-label', 'Map of filtered closed sales');
   const definitions = mapNode('defs', {});
   const halos = mapNode('g', { class: 'map-sale-halos', 'aria-hidden': 'true' });
-  const haloColors = [...colors, '#767b81'];
+  const haloColors = [...colors, chartColors.mapMissing];
   haloColors.forEach((color, index) => {
     const gradient = mapNode('radialGradient', { id: 'map-dot-halo-' + index });
     gradient.append(
@@ -1299,7 +1385,7 @@ function selectPanel(view) {
   compTab.setAttribute('aria-pressed', String(view === 'comps'));
   if (hasMap) {
     drawMarketMap();
-    if (view === 'comps' && mapView.width === mapWidth && mappedPositions.length > 1) fitMappedSales();
+    if (mapView.width === mapWidth && mappedPositions.length > 1) fitMappedSales();
   }
 }
 
@@ -1373,19 +1459,26 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
     summary.textContent = 'Enter subject living area or lot size to display this chart.';
     return;
   }
+  const chartColors = getChartColors(activeTheme);
   const [firstDay, lastDay] = cutoffs;
   const { points, lowPrice, highPrice, measuredCount } = trendMeasure(eligible, ranges, perSF);
   const order = Number(degree.value);
   const models = [];
   if (model.value !== 'polynomial') {
-    models.push({ label: 'Linear', order: 1, color: '#c5410e', fit: points.length >= 2 ? fitSales(points) : null });
+    models.push({
+      label: 'Linear',
+      order: 1,
+      color: chartColors.linear,
+      stroke: chartColors.linearStroke,
+      fit: points.length >= 2 ? fitSales(points) : null
+    });
   }
   if (model.value !== 'linear') {
     models.push({
       label: 'Polynomial (' + order + ')',
       order,
-      color: '#14784a',
-      stroke: '#20b94f',
+      color: chartColors.polynomial,
+      stroke: chartColors.polynomialStroke,
       dash: '7 4',
       fit: fitPolynomial(points, order)
     });
@@ -1449,7 +1542,7 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
   for (let i = firstTick; i <= lastTick; i++) {
     const price = i * tickStep;
     const level = y(price);
-    mark('line', { x1: 94, x2: 864, y1: level, y2: level, stroke: '#ddd7ca' });
+    mark('line', { x1: 94, x2: 864, y1: level, y2: level, stroke: chartColors.grid });
     mark('text', { x: 83, y: level + 4, 'text-anchor': 'end' }, compact.format(price));
   }
   const dateLabel = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -1458,7 +1551,7 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
     mark('text', { x: x(date), y: 326, 'text-anchor': 'middle' }, dateLabel.format(date));
   }
   for (const point of points) {
-    const dot = mark('circle', { cx: x(point.date), cy: y(point.price), r: 3.2, fill: '#253c54', opacity: 0.7 });
+    const dot = mark('circle', { cx: x(point.date), cy: y(point.price), r: 3.3, fill: chartColors.dot, opacity: chartColors.dotOpacity });
     const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
     const price = perSF ? currency.format(point.price) + '/SF · ' + currency.format(point.totalPrice) : currency.format(point.price);
     title.textContent = [point.street || 'Street address unavailable', price, 'Closed ' + filterDate.format(point.date)].join('\n');
@@ -1529,19 +1622,20 @@ function drawVerificationScatter(svg, rows, models) {
     svg.append(element);
     return element;
   }
+  const chartColors = getChartColors(activeTheme);
   for (let i = 0; i <= 4; i++) {
     const price = min + ((max - min) * i) / 4;
     const level = y(price);
-    mark('line', { x1: 76, x2: 701, y1: level, y2: level, stroke: '#dfd8cb' });
+    mark('line', { x1: 76, x2: 701, y1: level, y2: level, stroke: chartColors.grid });
     mark('text', { x: 66, y: level + 4, 'text-anchor': 'end' }, verificationCompact.format(price));
   }
   for (const days of new Set(Array.from({ length: 5 }, (_, index) => Math.round((span * index) / 4)))) {
     mark('text', { x: x(days), y: 224, 'text-anchor': 'middle' }, days.toLocaleString('en-US'));
   }
-  mark('path', { d: 'M76 19V204H701', fill: 'none', stroke: '#726e66' });
+  mark('path', { d: 'M76 19V204H701', fill: 'none', stroke: chartColors.axis });
   mark('text', { x: 388, y: 245, 'text-anchor': 'middle' }, 'Days since first included sale');
   for (const row of rows) {
-    const point = mark('circle', { cx: x(row.days), cy: y(row.price), r: 2.7, fill: '#253c54', opacity: 0.65 });
+    const point = mark('circle', { cx: x(row.days), cy: y(row.price), r: 2.8, fill: chartColors.dot, opacity: chartColors.dotOpacity });
     const title = mapNode('title', {});
     title.textContent = filterDate.format(row.date) + ' · ' + verificationCurrency.format(row.price);
     point.append(title);
@@ -1589,7 +1683,12 @@ function renderTrendVerification() {
   results.querySelector('#verification-measure').textContent = label;
   results.querySelector('#verification-count').textContent = rows.length.toLocaleString('en-US') + ' closed sales';
   results.querySelector('#verification-value-heading').textContent = label;
-  const fitted = models.map((m) => ({ ...m, fit: verificationFit(rows, m.order) }));
+  const chartColors = getChartColors(activeTheme);
+  const fitted = models.map((m) => ({
+    ...m,
+    color: m.order === 1 ? chartColors.linear : chartColors.polynomial,
+    fit: verificationFit(rows, m.order)
+  }));
   drawVerificationScatter(svg, rows, fitted);
   for (const m of fitted) {
     const group = document.createElement('section');
@@ -1639,9 +1738,10 @@ function renderTrendVerification() {
 }
 
 function openTrendVerification() {
+  const chartColors = getChartColors(activeTheme);
   const models = [];
-  if (model.value !== 'polynomial') models.push({ label: 'Linear', order: 1, color: '#c5410e' });
-  if (model.value !== 'linear') models.push({ label: 'Polynomial (' + degree.value + ')', order: Number(degree.value), color: '#14784a' });
+  if (model.value !== 'polynomial') models.push({ label: 'Linear', order: 1, color: chartColors.linear });
+  if (model.value !== 'linear') models.push({ label: 'Polynomial (' + degree.value + ')', order: Number(degree.value), color: chartColors.polynomial });
   const datedSales = sales.filter(passesDateCutoffs);
   const markets = [];
   for (const competitive of [false, true]) {
@@ -1906,10 +2006,11 @@ async function retrieveBasemaps(extent) {
 
 function mapPlacements() {
   const locations = Object.create(null);
-  if (currentMap) {
+  const extent = activeMapExtent();
+  if (extent) {
     for (const sale of sales) {
       const location = sale.location ?? projectGeocodes[addressKey(sale.address)];
-      if (usablePoint(location) && insideExtent(location, currentMap.extent)) locations[sale.listing] = location;
+      if (usablePoint(location) && insideExtent(location, extent)) locations[sale.listing] = location;
     }
   }
   return locations;
@@ -1933,7 +2034,7 @@ function useMapFile(pack) {
     }
   }
   if (changed) currentMap = pack ? { ...pack, matches: {} } : null;
-  mapAssets.extent = pack?.extent ?? blankExtent;
+  mapAssets.extent = activeMapExtent() ?? blankExtent;
   mapAssets.locations = mapPlacements();
   compSceneLayer = undefined;
   for (const option of mapLayerOptions) {
@@ -2141,6 +2242,7 @@ let projectDatabase;
 let restoringProject = true;
 let projectTask = false;
 let mapTask = false;
+let userClearedProject = false;
 
 function currentProjectName() {
   return projectNameInput.value.trim() || projectImport?.name.replace(/\.csv$/i, '') || 'Untitled project';
@@ -2164,6 +2266,7 @@ function projectState() {
     filtersCollapsed: sharedFilters.hasAttribute('data-collapsed'),
     geocodes: { ...projectGeocodes },
     fileName: projectFileName,
+    userCleared: userClearedProject,
     hasWork: Boolean(
       projectImport ||
         currentMap ||
@@ -2395,6 +2498,7 @@ function setProject(state, imported, pack, location = null) {
     projectFileName = state?.fileName || '';
     projectSaveLocation = location;
     projectNameInput.value = state?.name || '';
+    userClearedProject = Boolean(state?.userCleared && !imported && !pack);
     projectImport = imported;
     importId = imported?.id ?? null;
     currentImportName = imported?.name || '';
@@ -2439,17 +2543,27 @@ async function readProjectDraft(id) {
 
 async function restoreImport() {
   try {
-    projectDatabase = await database;
-    const active = await readImportRecord(projectDatabase, projectActiveKey);
-    if (active) {
-      const [state, imported, pack, folder] = await readProjectDraft(active);
-      if (state) {
-        setProject(state, imported ?? null, pack ?? null, folder);
-        return;
+    try {
+      projectDatabase = await database;
+    } catch {
+      projectDatabase = null;
+    }
+    if (projectDatabase) {
+      const active = await readImportRecord(projectDatabase, projectActiveKey);
+      if (active) {
+        const [state, imported, pack, folder] = await readProjectDraft(active);
+        if (state && (state.hasWork || state.userCleared)) {
+          setProject(state, imported ?? null, pack ?? null, folder);
+          return;
+        }
       }
     }
-    setProject(null, null, null);
-    await writeProjectDraft({ csv: true, map: true, activate: true });
+    restoringProject = false;
+    await loadSampleMarket({ initialBoot: true });
+    if (!sales.length) {
+      setProject(null, null, null);
+      await writeProjectDraft({ csv: true, map: true, activate: true });
+    }
   } catch (error) {
     projectStatus.textContent = 'Could not restore the previous project. ' + error.message;
   } finally {
@@ -2731,7 +2845,7 @@ projectNew.onclick = async () => {
   lockProjectTask(true);
   try {
     await writeProjectDraft();
-    setProject(null, null, null);
+    setProject({ userCleared: true }, null, null);
     await writeProjectDraft({ csv: true, map: true, activate: true });
   } finally {
     lockProjectTask(false);
@@ -2743,24 +2857,30 @@ projectNameInput.addEventListener('input', () => {
   writeProjectDraft({ activate: true });
 });
 
-async function loadSampleMarket() {
+async function loadSampleMarket({ initialBoot = false } = {}) {
   if (projectTask || mapTask) return;
   lockProjectTask(true);
+  userClearedProject = false;
   projectStatus.textContent = 'Loading synthetic sample market…';
   try {
     // When served over HTTP(S), load the full pre-baked project including public-domain USGS Streets & Aerial tiles
     if (location.protocol === 'http:' || location.protocol === 'https:') {
-      const res = await fetch('./sample/sonoma-synthetic-sample.market-project.json');
-      if (res.ok) {
-        const state = await res.json();
-        await writeProjectDraft();
-        hydrateProjectObject(state, 'sonoma-synthetic-sample.market-project.json', null);
-        await writeProjectDraft({ csv: true, map: true, location: true, activate: true });
-        projectStatus.textContent = 'Loaded synthetic sample market (400 synthetic closed sales + public-domain USGS maps).';
-        return;
+      try {
+        const sampleUrl = new URL('./sample/sonoma-synthetic-sample.market-project.json', location.href);
+        const res = await fetch(sampleUrl);
+        if (res.ok) {
+          const state = await res.json();
+          if (!initialBoot) await writeProjectDraft();
+          hydrateProjectObject({ ...state, chart: { ...(state.chart || {}), view: 'map' } }, 'sonoma-synthetic-sample.market-project.json', null);
+          await writeProjectDraft({ csv: true, map: true, location: true, activate: true });
+          projectStatus.textContent = 'Loaded synthetic sample market (400 synthetic closed sales + public-domain USGS maps).';
+          return;
+        }
+      } catch {
+        // Fall through to embedded synthetic sample CSV if network fetch fails
       }
     }
-    // Offline file:// fallback: load the embedded synthetic CSV + sample subject
+    // Offline file:// (or network) fallback: load the embedded synthetic CSV + sample subject
     if (typeof window.__MARKETSLAB_SAMPLE_CSV__ === 'string' && window.__MARKETSLAB_SAMPLE_CSV__.length > 0) {
       const sampleMeta = window.__MARKETSLAB_SAMPLE_META__ || {};
       const state = {
@@ -2770,7 +2890,7 @@ async function loadSampleMarket() {
         name: sampleMeta.name || 'Sonoma Synthetic Demo',
         subject: sampleMeta.subject || {},
         geocodes: sampleMeta.geocodes || {},
-        chart: { importId: 'sample-sonoma-synthetic-2026', view: 'trend', model: 'both', degree: '3', unit: 'percent' },
+        chart: { importId: 'sample-sonoma-synthetic-2026', view: 'map', model: 'both', degree: '3', unit: 'percent' },
         csv: {
           name: 'sonoma-synthetic-sample.csv',
           importId: 'sample-sonoma-synthetic-2026',
@@ -2778,7 +2898,7 @@ async function loadSampleMarket() {
         },
         map: null
       };
-      await writeProjectDraft();
+      if (!initialBoot) await writeProjectDraft();
       hydrateProjectObject(state, 'sonoma-synthetic-sample.market-project.json', null);
       await writeProjectDraft({ csv: true, map: true, location: true, activate: true });
       projectStatus.textContent = 'Loaded embedded synthetic sample CSV. Click Retrieve Maps on Import (while online) to download USGS basemaps.';
@@ -2792,7 +2912,7 @@ async function loadSampleMarket() {
   }
 }
 
-loadSampleButton.onclick = loadSampleMarket;
+loadSampleButton.onclick = () => loadSampleMarket();
 
 chooseCsv.onclick = async () => {
   if (typeof showOpenFilePicker !== 'function') {
@@ -2833,6 +2953,7 @@ async function importCsvFile(file, handle = null) {
     }
     const report = inspectCsv(text);
     const id = crypto.randomUUID();
+    userClearedProject = false;
     importId = id;
     currentImportName = file.name;
     projectSaveLocation = null;

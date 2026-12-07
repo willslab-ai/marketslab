@@ -21,6 +21,7 @@ function stripModuleSyntax(code) {
 }
 
 const moduleOrder = [
+  join(srcDir, 'lib', 'theme.js'),
   join(srcDir, 'lib', 'csv.js'),
   join(srcDir, 'lib', 'stats.js'),
   join(srcDir, 'lib', 'geocode.js'),
@@ -62,9 +63,23 @@ const htmlTemplate = readFileSync(join(srcDir, 'index.html'), 'utf8');
 
 // Escape </script> defensively inside inline script payload
 const safeJs = bundledJs.replace(/<\/script>/gi, '<\\/script>');
+// Use callback replacers so $ patterns (e.g. unit: '$') are never interpolated by String.prototype.replace
 const outputHtml = htmlTemplate
-  .replace('<!-- INLINE_STYLES -->', `<style>\n${css}\n  </style>`)
-  .replace('<!-- INLINE_SCRIPTS -->', `<script>\n${safeJs}\n  </script>`);
+  .replace('<!-- INLINE_STYLES -->', () => `<style>\n${css}\n  </style>`)
+  .replace('<!-- INLINE_SCRIPTS -->', () => `<script>\n${safeJs}\n  </script>`);
+
+if (outputHtml.includes('<!-- INLINE_STYLES -->') || outputHtml.includes('<!-- INLINE_SCRIPTS -->')) {
+  throw new Error('Build failed: template placeholders were not replaced.');
+}
+
+// Post-assembly verification: syntax-validate the exact inline <script> extracted from outputHtml
+const scriptBlocks = [...outputHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+if (!scriptBlocks.length) {
+  throw new Error('Build failed: inline <script> block missing from assembled HTML.');
+}
+for (const [idx, match] of scriptBlocks.entries()) {
+  new vm.Script(match[1], { filename: `dist/index.html#script-${idx}` });
+}
 
 writeFileSync(join(distDir, 'marketslab.html'), outputHtml, 'utf8');
 writeFileSync(join(distDir, 'index.html'), outputHtml, 'utf8');

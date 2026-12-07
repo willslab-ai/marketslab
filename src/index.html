@@ -1,64 +1,111 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MarketsLab — Local-First Real Estate Market Analysis</title>
   <meta name="description" content="Open-source, local-first real estate market analysis workbench: interactive trend regressions, independent verification, market shape distributions, USGS street/aerial maps, and comp ranking.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('marketslab-theme-mode');
+        if (t === 'dark' || t === 'light' || t === 'cyber') document.documentElement.dataset.theme = t;
+      } catch (_) {}
+    })();
+  </script>
   <!-- INLINE_STYLES -->
 </head>
 <body>
-  <main>
-    <header class="dashboard-header">
-      <h1>MarketsLab</h1>
-      <nav class="view-nav" aria-label="Dashboard views">
-        <button id="import-tab" aria-pressed="true">Import</button>
-        <button id="subject-tab" aria-pressed="false">Subject</button>
-        <button id="trend-tab" aria-pressed="false" disabled>Trends</button>
-        <button id="shape-tab" aria-pressed="false" disabled>Shape</button>
-        <button id="map-tab" aria-pressed="false" disabled>Map</button>
-        <button id="comp-tab" aria-pressed="false" disabled>Comp Suggester</button>
-      </nav>
-      <button type="button" id="page-help" aria-label="Help for Import" aria-haspopup="dialog" aria-controls="page-help-dialog">?</button>
-    </header>
+  <header class="dashboard-header">
+    <div class="header-inner">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l6-6 4 4 8-8"></path>
+            <path d="M17 7h4v4"></path>
+            <path d="M3 21h18"></path>
+          </svg>
+        </span>
+        <h1>MarketsLab</h1>
+      </div>
 
-    <section id="tool-walkthrough" aria-labelledby="walkthrough-step-title" hidden>
+      <nav class="view-nav" aria-label="Dashboard views">
+        <button type="button" id="import-tab" aria-pressed="false">Import</button>
+        <button type="button" id="subject-tab" aria-pressed="false">Subject</button>
+        <button type="button" id="trend-tab" aria-pressed="false" disabled>Trends</button>
+        <button type="button" id="shape-tab" aria-pressed="false" disabled>Shape</button>
+        <button type="button" id="map-tab" aria-pressed="true" disabled>Map</button>
+        <button type="button" id="comp-tab" aria-pressed="false" disabled>Comp Suggester</button>
+      </nav>
+
+      <div class="header-actions">
+        <div class="ui-segmented theme-switcher" role="radiogroup" aria-label="Theme">
+          <button type="button" class="ui-segmented__option" data-theme-choice="dark" role="radio" aria-checked="true" title="Dark theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>
+            <span>Dark</span>
+          </button>
+          <button type="button" class="ui-segmented__option" data-theme-choice="light" role="radio" aria-checked="false" title="Light theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+            <span>Light</span>
+          </button>
+          <button type="button" class="ui-segmented__option" data-theme-choice="cyber" role="radio" aria-checked="false" title="Cyber theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M8 21h8m-4-3v3M7 9l3 2.5L7 14m5 0h5"></path></svg>
+            <span>Cyber</span>
+          </button>
+        </div>
+        <button type="button" id="page-help" class="btn btn-ghost btn-icon-only" aria-label="Help for Map" aria-haspopup="dialog" aria-controls="page-help-dialog" title="Help">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="tool-walkthrough" class="surface-panel" aria-labelledby="walkthrough-step-title" hidden>
       <div class="walkthrough-header">
         <div>
           <p id="walkthrough-progress"></p>
           <h2 id="walkthrough-step-title" tabindex="-1"></h2>
         </div>
-        <button type="button" id="walkthrough-close">Close Walkthrough</button>
+        <button type="button" id="walkthrough-close" class="btn btn-secondary btn-small">Close Walkthrough</button>
       </div>
       <ol id="walkthrough-actions"></ol>
       <div class="walkthrough-controls">
-        <button type="button" id="walkthrough-back">Back</button>
-        <button type="button" id="walkthrough-go"></button>
-        <button type="button" id="walkthrough-next">Next</button>
+        <button type="button" id="walkthrough-back" class="btn btn-secondary btn-small">Back</button>
+        <button type="button" id="walkthrough-go" class="btn btn-secondary btn-small"></button>
+        <button type="button" id="walkthrough-next" class="btn btn-primary btn-small">Next</button>
       </div>
       <p id="walkthrough-status" class="field-note" role="status"></p>
     </section>
 
-    <section id="import-panel" aria-labelledby="import-tab">
+    <section id="import-panel" class="surface-panel" aria-labelledby="import-tab" hidden>
       <div class="model-controls project-toolbar">
-        <label>Project name <input id="project-name" type="text" placeholder="Untitled project" maxlength="100" disabled></label>
-        <button type="button" id="new-project" disabled>New Project</button>
-        <button type="button" id="open-project" disabled>Open Project</button>
-        <button type="button" id="save-project" disabled>Save Project</button>
-        <button type="button" id="load-sample" disabled>Load Sample Market</button>
+        <label class="inline-field">Project name <input id="project-name" class="universal-text-input" type="text" placeholder="Untitled project" maxlength="100" disabled></label>
+        <button type="button" id="new-project" class="btn btn-secondary btn-small" disabled>New Project</button>
+        <button type="button" id="open-project" class="btn btn-secondary btn-small" disabled>Open Project</button>
+        <button type="button" id="save-project" class="btn btn-secondary btn-small" disabled>Save Project</button>
+        <button type="button" id="load-sample" class="btn btn-primary btn-small" disabled>Load Sample Market</button>
       </div>
       <p id="project-status" class="field-note" role="status"></p>
       <dialog id="project-dialog" aria-labelledby="project-dialog-title">
-        <h2 id="project-dialog-title">Open Project</h2>
-        <p id="project-list-empty" class="field-note">Open a saved .market-project.json file or browse a folder of saved projects.</p>
-        <select id="project-list" aria-label="Saved projects and drafts" size="5" hidden></select>
-        <div class="model-controls project-toolbar">
-          <button type="button" id="choose-project" disabled>Open</button>
-          <button type="button" id="open-project-file">Open Project File</button>
-          <input id="project-single-file" type="file" accept=".json,application/json" hidden>
-          <button type="button" id="browse-project-folder">Browse Folder</button>
-          <input id="project-folder-files" type="file" webkitdirectory multiple hidden>
-          <form method="dialog"><button type="submit">Cancel</button></form>
+        <div class="modal-header">
+          <h2 id="project-dialog-title">Open Project</h2>
+          <form method="dialog"><button type="submit" class="btn btn-ghost btn-small">Close</button></form>
+        </div>
+        <div class="modal-body">
+          <p id="project-list-empty" class="field-note">Open a saved .market-project.json file or browse a folder of saved projects.</p>
+          <select id="project-list" aria-label="Saved projects and drafts" size="5" hidden></select>
+          <div class="model-controls project-toolbar">
+            <button type="button" id="choose-project" class="btn btn-primary btn-small" disabled>Open</button>
+            <button type="button" id="open-project-file" class="btn btn-secondary btn-small">Open Project File</button>
+            <input id="project-single-file" type="file" accept=".json,application/json" hidden>
+            <button type="button" id="browse-project-folder" class="btn btn-secondary btn-small">Browse Folder</button>
+            <input id="project-folder-files" type="file" webkitdirectory multiple hidden>
+            <form method="dialog"><button type="submit" class="btn btn-ghost btn-small">Cancel</button></form>
+          </div>
         </div>
       </dialog>
 
@@ -67,16 +114,16 @@
           <p>Choose an MLS or market CSV for this project. All analysis stays local in your browser.</p>
         </div>
         <div class="csv-picker">
-          <button type="button" id="choose-csv" disabled>Choose File</button>
+          <button type="button" id="choose-csv" class="btn btn-primary btn-small" disabled>Choose File</button>
           <span id="active-csv-name" aria-live="polite">No file chosen</span>
           <input id="csv" type="file" accept=".csv,text/csv" hidden disabled>
         </div>
       </div>
-      <p id="status" role="status">Choose an MLS CSV or click Load Sample Market to begin.</p>
+      <p id="status" role="status">Loading synthetic sample market…</p>
       <div class="model-controls map-file-actions">
-        <button type="button" id="retrieve-maps" disabled>Retrieve Maps</button>
-        <button type="button" id="save-map-file" disabled>Save Map File</button>
-        <button type="button" id="open-map-file">Open Saved Map</button>
+        <button type="button" id="retrieve-maps" class="btn btn-secondary btn-small" disabled>Retrieve Maps</button>
+        <button type="button" id="save-map-file" class="btn btn-secondary btn-small" disabled>Save Map File</button>
+        <button type="button" id="open-map-file" class="btn btn-secondary btn-small">Open Saved Map</button>
         <input id="map-file" type="file" accept=".json,application/json" hidden>
         <progress id="map-progress" aria-label="Retrieving map" hidden></progress>
       </div>
@@ -84,40 +131,40 @@
       <div id="report"></div>
     </section>
 
-    <section id="subject-panel" aria-labelledby="subject-tab" hidden>
+    <section id="subject-panel" class="surface-panel" aria-labelledby="subject-tab" hidden>
       <p class="field-note">Enter measurements for Competitive Segment and an optional reference price to mark the Shape charts.</p>
       <div class="subject-fields">
-        <label>Living area (SF)<input id="subject-living" type="text" inputmode="decimal"></label>
-        <label>Lot size (SF)<input id="subject-lot" type="text" inputmode="decimal"></label>
-        <label>Reference price ($)<input id="subject-price" type="text" inputmode="decimal"></label>
+        <label>Living area (SF)<input id="subject-living" class="universal-text-input" type="text" inputmode="decimal"></label>
+        <label>Lot size (SF)<input id="subject-lot" class="universal-text-input" type="text" inputmode="decimal"></label>
+        <label>Reference price ($)<input id="subject-price" class="universal-text-input" type="text" inputmode="decimal"></label>
       </div>
       <div class="subject-fields">
-        <label>Subject address<input id="subject-address" type="text" maxlength="180" autocomplete="off" placeholder="e.g., 1417 Mission Blvd, Santa Rosa, CA 95409"></label>
-        <button type="button" id="find-subject-address">Find Address</button>
+        <label>Subject address<input id="subject-address" class="universal-text-input" type="text" maxlength="180" autocomplete="off" placeholder="e.g., 1417 Mission Blvd, Santa Rosa, CA 95409"></label>
+        <button type="button" id="find-subject-address" class="btn btn-secondary btn-small">Find Address</button>
       </div>
       <p id="subject-address-status" class="field-note" role="status"></p>
       <ul id="subject-address-results" aria-label="Address matches" hidden></ul>
     </section>
 
-    <section id="shared-filters" aria-labelledby="shared-filters-title" hidden>
+    <section id="shared-filters" class="surface-panel" aria-labelledby="shared-filters-title" hidden>
       <div id="shared-filter-grid" class="filter-grid">
         <div id="shared-date-column" class="filter-column">
           <div class="filter-heading">
             <h2 id="shared-filters-title"><button type="button" id="shared-filter-toggle" aria-expanded="true">Filters</button></h2>
-            <button type="button" id="reset-trend">Reset ranges</button>
+            <button type="button" id="reset-trend" class="btn btn-ghost btn-small">Reset ranges</button>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="trend-panel" aria-labelledby="trend-tab" hidden>
+    <section id="trend-panel" class="surface-panel" aria-labelledby="trend-tab" hidden>
       <div class="trend-toolbar">
         <div class="segment-toolbar">
-          <nav class="view-nav segment-nav" aria-label="Market Trends views">
-            <button id="market-tab" aria-pressed="true">Market Area</button>
-            <button id="segment-tab" aria-pressed="false">Competitive Segment</button>
-            <button type="button" id="verify-trends">Verify Trends</button>
+          <nav class="ui-segmented segment-nav" aria-label="Market Trends views">
+            <button type="button" id="market-tab" class="ui-segmented__option" aria-pressed="true">Market Area</button>
+            <button type="button" id="segment-tab" class="ui-segmented__option" aria-pressed="false">Competitive Segment</button>
           </nav>
+          <button type="button" id="verify-trends" class="btn btn-secondary btn-small">Verify Trends</button>
           <div id="segment-options" hidden>
             <div id="living-tolerance" class="segment-range-row" role="group" aria-labelledby="living-range-label">
               <span id="living-range-label" class="segment-range-label">Living area</span>
@@ -140,12 +187,12 @@
           </div>
         </div>
         <div class="trend-fit-row">
-          <label>Fit <select id="trend-model"><option value="linear">Linear</option><option value="polynomial">Polynomial</option><option value="both">Both</option></select></label>
-          <label id="degree-control" hidden>Order <select id="trend-degree"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
-          <label>Trend units <select id="trend-unit"><option value="percent">Percent per month</option><option value="dollars">Dollars per month</option></select></label>
+          <label class="inline-field">Fit <select id="trend-model"><option value="linear">Linear</option><option value="polynomial">Polynomial</option><option value="both">Both</option></select></label>
+          <label id="degree-control" class="inline-field" hidden>Order <select id="trend-degree"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+          <label class="inline-field">Trend units <select id="trend-unit"><option value="percent">Percent per month</option><option value="dollars">Dollars per month</option></select></label>
         </div>
       </div>
-      <p id="segment-message" class="field-note" hidden>Enter a living area or lot size to see competitive sales. <button type="button" id="go-to-subject">Open Subject</button></p>
+      <p id="segment-message" class="field-note" hidden>Enter a living area or lot size to see competitive sales. <button type="button" id="go-to-subject" class="btn btn-secondary btn-small">Open Subject</button></p>
 
       <div class="trend-workspace">
         <div id="trend-stack" tabindex="0" aria-label="Scrollable Market Trends charts">
@@ -171,12 +218,12 @@
       </div>
     </section>
 
-    <section id="shape-panel" aria-labelledby="shape-tab" hidden>
+    <section id="shape-panel" class="surface-panel" aria-labelledby="shape-tab" hidden>
       <div class="import">
         <div class="model-controls">
           <label class="shape-toggle"><input type="checkbox" id="shape-show-subject" checked> Show Subject</label>
           <label class="shape-toggle"><input type="checkbox" id="shape-show-median" checked> Show Median</label>
-          <label>Display range <select id="shape-range"><option value="central">Central 95%</option><option value="full">Full range</option></select></label>
+          <label class="inline-field">Display range <select id="shape-range"><option value="central">Central 95%</option><option value="full">Full range</option></select></label>
         </div>
       </div>
       <p id="shape-summary" class="field-note"></p>
@@ -205,15 +252,15 @@
       <p id="shape-note" class="field-note"></p>
     </section>
 
-    <section id="map-panel" aria-labelledby="map-tab" hidden>
+    <section id="map-panel" class="surface-panel" aria-labelledby="map-tab" hidden>
       <div id="map-toolbar" class="model-controls">
         <div id="comp-controls" hidden>
-          <label>Number of comps <input id="comp-count" type="number" min="1" max="30" step="1" value="6"></label>
-          <label>Distance <input id="comp-distance" type="range" min="0" max="100" value="33"><output for="comp-distance"></output></label>
-          <label>Recency <input id="comp-recency" type="range" min="0" max="100" value="33"><output for="comp-recency"></output></label>
-          <label>Living area <input id="comp-living" type="range" min="0" max="100" value="33"><output for="comp-living"></output></label>
+          <label class="inline-field">Number of comps <input id="comp-count" class="universal-text-input" type="number" min="1" max="30" step="1" value="6"></label>
+          <label class="comp-slider-field"><span>Distance <output for="comp-distance"></output></span><input id="comp-distance" type="range" min="0" max="100" value="33"></label>
+          <label class="comp-slider-field"><span>Recency <output for="comp-recency"></output></span><input id="comp-recency" type="range" min="0" max="100" value="33"></label>
+          <label class="comp-slider-field"><span>Living area <output for="comp-living"></output></span><input id="comp-living" type="range" min="0" max="100" value="33"></label>
         </div>
-        <label>Color by <select id="map-metric"><option value="price">Sale price</option><option value="per-sf">Sale price per SF</option><option value="lot">Lot size</option><option value="year">Year built</option><option value="living">Living area</option><option value="dom">Days on market</option><option value="original-list-ratio">Sale price / original list price</option></select></label>
+        <label class="inline-field">Color by <select id="map-metric"><option value="price">Sale price</option><option value="per-sf">Sale price per SF</option><option value="lot">Lot size</option><option value="year">Year built</option><option value="living">Living area</option><option value="dom">Days on market</option><option value="original-list-ratio">Sale price / original list price</option></select></label>
       </div>
       <div id="map-legend" aria-label="Map color bands"></div>
       <div class="map-viewport">
@@ -231,7 +278,7 @@
       </div>
       <p id="comp-priority-note" class="field-note" hidden>More priority points give a factor more influence. <strong id="comp-weight-status" role="status"></strong></p>
       <p id="map-summary" class="field-note" role="status"></p>
-      <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import">Open Import</button> to retrieve or open a map for these sales.</p>
+      <p id="map-missing" class="field-note" hidden><button type="button" id="open-map-import" class="btn btn-secondary btn-small">Open Import</button> to retrieve USGS street/aerial basemap tiles online or open a saved map file.</p>
       <div id="comp-results" class="comp-results" hidden>
         <table aria-label="Ranked comparable sales">
           <thead><tr><th scope="col">Rank</th><th scope="col">Sale</th><th scope="col">Sale price</th><th scope="col">Distance</th><th scope="col">Closed</th><th scope="col">Living area difference</th><th scope="col">Score</th></tr></thead>
@@ -242,47 +289,51 @@
     </section>
 
     <dialog id="trend-verification" aria-labelledby="trend-verification-title" aria-describedby="verification-filters">
-      <div class="verification-header">
+      <div class="verification-header modal-header">
         <h2 id="trend-verification-title">Trend Verification</h2>
-        <form method="dialog"><button type="submit" autofocus>Close</button></form>
+        <form method="dialog"><button type="submit" class="btn btn-secondary btn-small" autofocus>Close</button></form>
       </div>
-      <div class="verification-controls">
-        <nav class="view-nav verification-nav" id="verification-markets" aria-label="Market view" hidden>
-          <button type="button" data-verification-market="0" aria-pressed="true">Market Area</button>
-          <button type="button" data-verification-market="1" aria-pressed="false">Competitive Segment</button>
-        </nav>
-        <nav class="view-nav verification-nav" aria-label="Verify measure">
-          <button type="button" data-verification-measure="0" aria-pressed="true">Sale Price</button>
-          <button type="button" data-verification-measure="1" aria-pressed="false">Sale Price/SF</button>
-        </nav>
-      </div>
-      <p id="verification-filters" class="field-note"></p>
-      <p id="verification-empty" hidden></p>
-      <div id="verification-results" hidden>
-        <div class="verification-chart">
-          <div class="verification-chart-title">
-            <h3 id="verification-measure"></h3>
-            <span id="verification-count"></span>
-          </div>
-          <svg viewBox="0 0 736 252" role="img" aria-label="Filtered closed sales and independently fitted trendlines"></svg>
-          <div id="verification-summary" aria-label="Independent regression results"></div>
+      <div class="modal-body">
+        <div class="verification-controls">
+          <nav class="ui-segmented verification-nav" id="verification-markets" aria-label="Market view" hidden>
+            <button type="button" class="ui-segmented__option" data-verification-market="0" aria-pressed="true">Market Area</button>
+            <button type="button" class="ui-segmented__option" data-verification-market="1" aria-pressed="false">Competitive Segment</button>
+          </nav>
+          <nav class="ui-segmented verification-nav" aria-label="Verify measure">
+            <button type="button" class="ui-segmented__option" data-verification-measure="0" aria-pressed="true">Sale Price</button>
+            <button type="button" class="ui-segmented__option" data-verification-measure="1" aria-pressed="false">Sale Price/SF</button>
+          </nav>
         </div>
-        <div class="verification-table-wrap" role="region" aria-label="Filtered sale rows" tabindex="0">
-          <table class="verification-table" aria-label="Sales used in the regression">
-            <thead><tr><th scope="col">Closing date</th><th scope="col">Elapsed days</th><th scope="col" id="verification-value-heading"></th></tr></thead>
-            <tbody></tbody>
-          </table>
+        <p id="verification-filters" class="field-note"></p>
+        <p id="verification-empty" hidden></p>
+        <div id="verification-results" hidden>
+          <div class="verification-chart">
+            <div class="verification-chart-title">
+              <h3 id="verification-measure"></h3>
+              <span id="verification-count"></span>
+            </div>
+            <svg viewBox="0 0 736 252" role="img" aria-label="Filtered closed sales and independently fitted trendlines"></svg>
+            <div id="verification-summary" aria-label="Independent regression results"></div>
+          </div>
+          <div class="verification-table-wrap" role="region" aria-label="Filtered sale rows" tabindex="0">
+            <table class="verification-table" aria-label="Sales used in the regression">
+              <thead><tr><th scope="col">Closing date</th><th scope="col">Elapsed days</th><th scope="col" id="verification-value-heading"></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </dialog>
 
     <dialog id="page-help-dialog" aria-labelledby="page-help-title">
-      <div class="page-help-heading">
-        <h2 id="page-help-title">Import Help</h2>
-        <form method="dialog"><button type="submit" autofocus>Close</button></form>
+      <div class="page-help-heading modal-header">
+        <h2 id="page-help-title">Map Help</h2>
+        <form method="dialog"><button type="submit" class="btn btn-secondary btn-small" autofocus>Close</button></form>
       </div>
-      <button type="button" id="start-walkthrough">Start Walkthrough</button>
-      <dl id="page-help-topics"></dl>
+      <div class="modal-body">
+        <button type="button" id="start-walkthrough" class="btn btn-primary btn-small">Start Walkthrough</button>
+        <dl id="page-help-topics"></dl>
+      </div>
     </dialog>
 
     <footer class="app-footer">
