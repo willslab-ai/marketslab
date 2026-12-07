@@ -1,3 +1,4 @@
+import { getVisibleFilters } from './lib/filter-visibility.js';
 import { demoScenarios, scenarioById, scenarioCsv } from './lib/scenarios.js';
 import {
   THEME_MODES,
@@ -244,6 +245,7 @@ function restoreSubject(state) {
 
 function selectSegment(showSegment) {
   segmentView = showSegment;
+  updateFilterVisibility(preferredView);
   trendStack.scrollTop = 0;
   marketTab.setAttribute('aria-pressed', String(!showSegment));
   segmentTab.setAttribute('aria-pressed', String(showSegment));
@@ -416,12 +418,13 @@ function addSharedRange(parent, title, first, ranges, market = '') {
     };
   }
   parent.append(group);
+  return group;
 }
 
-addSharedRange(document.querySelector('#shared-date-column'), 'Sale date', 0, cutoffs);
-for (const [title, ranges] of [
-  ['Market Area', cutoffs],
-  ['Competitive Segment', segmentPriceCutoffs]
+const filterFields = { date: addSharedRange(document.querySelector('#shared-date-column'), 'Sale date', 0, cutoffs) };
+for (const [key, title, ranges] of [
+  ['market', 'Market Area', cutoffs],
+  ['segment', 'Competitive Segment', segmentPriceCutoffs]
 ]) {
   const group = document.createElement('div');
   group.className = 'filter-column';
@@ -433,9 +436,17 @@ for (const [title, ranges] of [
   const fields = document.createElement('div');
   fields.className = 'filter-market';
   group.append(heading, fields);
-  addSharedRange(fields, 'Sale Price', 2, ranges, title);
-  addSharedRange(fields, 'Sale Price/SF', 4, ranges, title);
+  filterFields[key + 'Price'] = addSharedRange(fields, 'Sale Price', 2, ranges, title);
+  filterFields[key + 'PerSf'] = addSharedRange(fields, 'Sale Price/SF', 4, ranges, title);
   sharedFilterGrid.append(group);
+}
+
+function updateFilterVisibility(view) {
+  const visible = getVisibleFilters(view, segmentView);
+  for (const [key, field] of Object.entries(filterFields)) field.hidden = !visible[key];
+  filterFields.marketPrice.closest('.filter-column').hidden = !visible.marketPrice;
+  filterFields.segmentPrice.closest('.filter-column').hidden = !visible.segmentPrice;
+  sharedFilterGrid.dataset.filterMode = visible.marketPerSf || visible.segmentPerSf ? 'full' : 'compact';
 }
 
 function syncSharedFilterControls() {
@@ -1432,7 +1443,12 @@ function selectPanel(view) {
   const hasMap = view === 'map' || view === 'comps';
   if (!hasMap) cancelLiveRequest(true);
   sharedFilters.hidden = !sales.length || !['trend', 'shape', 'map', 'comps'].includes(view);
-  if (!sharedFilters.hidden) syncSharedFilterControls();
+  if (!sharedFilters.hidden) {
+    const panel = hasMap ? mapPanel : view === 'trend' ? trendPanel : shapePanel;
+    panel.querySelector('.view-filter-slot').append(sharedFilters);
+    updateFilterVisibility(view);
+    syncSharedFilterControls();
+  }
   saveChartState();
   trendPanel.hidden = view !== 'trend';
   shapePanel.hidden = view !== 'shape';
