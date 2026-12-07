@@ -1,89 +1,46 @@
 # MarketsLab
 
-**Local-first, zero-dependency real estate market analysis in a single HTML file.**
+MarketsLab is a local-first real estate market analysis workbench in one HTML file. Appraisers can fit and verify price trends, explore distributions, rank comparable sales, and print a market conditions exhibit. Will Cunningham built MarketsLab through collaboration with coding agents for REAA practical AI classes. [Open MarketsLab](https://willslab.ai/marketslab/) · [WillsLab](https://willslab.ai) · [MIT license](LICENSE)
 
-Built through collaboration with coding agents by **Will Cunningham** ([WillsLab](https://willslab.ai)) — originally created for REAA (Real Estate Appraisers Association) practical AI classes and packaged as an MIT-licensed open-source tool.
+## Run offline or host it
 
-- **Try it live:** [willslab.ai/marketslab](https://willslab.ai/marketslab/) *(one-click synthetic sample dataset included)*
-- **Offline single-file app:** Download `dist/marketslab.html` and open it directly in any modern browser — zero install, zero login, zero cloud upload of your MLS CSV.
-- **License:** MIT
+Use Node.js 20 or newer. The project has zero npm dependencies.
 
----
-
-## Why MarketsLab?
-
-Real estate appraisers and analysts routinely need defensible market trend analysis, competitive-segment filtering, distribution histograms, spatial maps, and auditable math — without paying per-seat SaaS subscriptions or uploading sensitive client/MLS files to third-party servers.
-
-MarketsLab runs **100% locally in your browser**:
-- **Import & Data Quality Audit:** Drop any MLS CSV (`Status`, `Sale Date`, and `Sale Price` required; `Living Area SF`, `Lot Area SF`, `Year Built`, `Days on Market`, `Original List Price`, and `Latitude`/`Longitude` optional). Supports common MLS/RESO headers and both `MM/DD/YYYY` and `YYYY-MM-DD` dates.
-- **Market Area vs. Competitive Segment Trends:** Dual stacked **Sale Price** and **Sale Price/SF** charts with shared collapsible date/price range sliders, asymmetric ±% living area and lot size sliders, and Linear / Polynomial (order 2–5) / Both fits in `%/mo` or `$/mo`.
-- **Independent Trend Verification:** Open **Verify Trends** to inspect every included sale row, R², and an independently recomputed regression solved via Householder reflections (verifying the main chart's Gram-Schmidt QR fit).
-- **Market Shape Distributions:** Four interactive histograms (Sale Price, Price/SF, Living Area, and Lot Size with automatic logarithmic binning on skewed lots), Central 95% vs. Full Range, plus Median and Subject markers.
-- **Interactive USGS Street & Aerial Map:** Color closed sales across 7 measures in quintile bands over public-domain **USGS National Map Streets**, **USDA NAIP Aerial**, and **U.S. Census TIGERweb** road overlays. Pan, zoom, and save offline map bundles.
-- **Weighted Comp Suggester:** Rank candidate comparable sales by **Distance**, **Recency**, and **Living Area** similarity with live priority sliders and numbered map pins.
-- **Offline Project Files:** Save your CSV, subject, filters, and downloaded basemaps into a single `.market-project.json` file and reopen offline anytime.
-
----
-
-## Quick Start
-
-### Option 1: Use Online (Instant Demo)
-Visit **[willslab.ai/marketslab](https://willslab.ai/marketslab/)** and click **Load Sample Market** to explore 400 synthetic closed sales with pre-loaded public-domain USGS Streets & Aerial maps.
-
-### Option 2: Run Locally / Offline (Zero Dependencies)
-```bash
-git clone https://github.com/willslab-ai/marketslab.git
-cd marketslab
-npm run build      # Builds dist/marketslab.html (standalone offline file) + dist/index.html
-npm run dev        # Starts local dev server at http://localhost:4173
-npm test           # Runs built-in Node unit tests (CSV, regression parity, geocoding)
+```sh
+npm test
+npm run build
 ```
 
-No `npm install` is required — MarketsLab uses pure vanilla HTML/CSS/SVG/JS and Node's built-in modules (`Node >= 20`).
+Open `dist/marketslab.html` directly from disk in a modern browser. It embeds its scripts, styles and three compressed datasets and opens with zero external requests. The build enforces an uncompressed limit of 500,000 bytes. For web hosting, publish `dist/index.html` with `dist/sample/`. Run `npm run dev` for local development.
 
----
+## Import a market
 
-## Supported CSV Columns
+On **Import**, choose or drop a CSV, TSV or TXT file, or paste a table copied from Excel or an MLS. The parser detects commas, tabs and semicolons. It recognizes RESO fields such as `CloseDate`, `ClosePrice`, `LivingArea`, `YearBuilt` and `LotSizeAcres`, split street addresses, separate or combined coordinates, and inline acre or square-foot values.
 
-| Field | Required | Accepted Header Aliases (case-insensitive) |
-|---|---|---|
-| Status | Yes | `Status`, `Status Display`, `Status Desc`, `StandardStatus`, `MLS Status`, `Listing Status` |
-| Sale Date | Yes | `Sale Date`, `Selling Date`, `Close Date`, `Closed Date`, `Sold Date`, `Closing Date` |
-| Sale Price | Yes | `Sale Price`, `Selling Price`, `Sell Price Display`, `Close Price`, `Sold Price` |
-| Coordinates | Optional* | `Latitude` / `Lat`, `Longitude` / `Lon` / `Lng` |
-| Living Area | Optional | `Living Area SF`, `Square Footage`, `Living Area`, `GLA`, `SqFt` |
-| Lot Size | Optional | `Lot Area SF`, `Lot Size - SqFt`, `Lot Size`, `Lot Acres`, `Acres` |
-| Year Built | Optional | `Year Built`, `Yr Built`, `YearBuilt` |
-| Days on Market | Optional | `Days on Market`, `DOM`, `CDOM`, `DOM/CDOM` |
-| Original List Price | Optional | `Original List Price`, `Orig List Price`, `Original Price`, `List Price` |
-| Address | Optional | `Address`, `Street Full Address`, `Property Address` (or `Street` + `City` + `State` + `Zip`) |
+The **Column & Status Mapper** opens when a date, price, status or lot unit needs a decision. Choose which statuses count as closed, or explicitly identify a file of all closed sales. Check the preview and included count before applying. **Edit Column Mapping** reopens it. A saved `.market-project.json` carries the source data, mapping, subject, filters and saved map together. The browser remembers confirmed column choices for matching headers.
 
-*\*Include `Latitude` and `Longitude` in your MLS export to map sales anywhere in the U.S. with zero geocoding setup.*
+## Locate sales and compare properties
 
----
+Native CSV coordinates take precedence. For missing locations, export a **U.S. Census batch** address file, upload it on the linked Census form and drop the returned `GeocodeResults.csv` into MarketsLab. Each batch contains an opaque row identifier and postal address fields. The app splits large exports at the Census row and byte limits. Review exact, non-exact, tied and unmatched results, or download the unmatched records. Census points are **address-range estimates**. [Census batch form](https://geocoding.geo.census.gov/geocoder/locations/addressbatch?form)
 
-## Sample Data Provenance
+The map plots available locations offline. **Load U.S. Basemap (USGS)** enables viewport requests for an imported market. Topo and aerial imagery come from USGS and the aerial road overlay comes from Census TIGERweb. Save an offline pack to reuse imagery. The Comp Suggester shows coordinate coverage and ranks filtered sales using available distance, recency and living-area evidence.
 
-The bundled sample (`sample-data/sonoma-synthetic-sample.csv` and `.market-project.json`) uses **real public open-data address coordinates** queried from Sonoma County GIS (`Addresses_Public`) paired with **100% synthetically generated** sale prices, dates, square footages, lot sizes, and listing statuses, plus **U.S. federal public-domain** USGS and Census basemaps. See [sample-data/DATA-PROVENANCE.md](sample-data/DATA-PROVENANCE.md).
+## Trends, distributions and workfiles
 
----
+The two Trend cards show sale price and price per square foot. Compare the full market with a competitive segment, set date and price ranges, then choose a linear or order 2–5 polynomial fit. Cards report fitted rates and R². **Verify Trends** independently recomputes the fit using Householder reflections and lists its input sales.
 
-## Project Structure
+Use **Print / Save Exhibit** to produce a market conditions exhibit through your browser’s print dialog. **Copy Narrative** prepares a deterministic summary for your workfile. Chart controls copy 2× PNGs. Shape charts support central 95% or full-range distributions, subject and median markers, and automatic logarithmic lot-size bins for skewed markets.
 
-```text
-marketslab/
-├── src/
-│   ├── index.html          # Semantic HTML shell
-│   ├── styles.css          # Editorial ivory/navy/terracotta UI styles
-│   ├── app.js              # Interactive dashboard controller
-│   └── lib/
-│       ├── csv.js          # RFC-4180 CSV & multi-MLS parser
-│       ├── stats.js        # Linear OLS, Gram-Schmidt QR, Householder verification, histograms, comp ranking
-│       └── geocode.js      # Address normalization, projections, county GIS & Nominatim lookup
-├── scripts/
-│   ├── build.mjs           # Zero-dependency single-file HTML & web build
-│   ├── dev.mjs             # Local dev server
-│   └── generate-sample.mjs # Reproducible synthetic sample + public-domain basemap generator
-├── sample-data/            # Synthetic sample CSV, pre-baked offline project & provenance doc
-└── test/                   # Native node:test suite verifying parser, regression parity & geocoding
-```
+## Explore a synthetic scenario
+
+| Demo | What to examine |
+| --- | --- |
+| [Sonoma Mixed Market](https://willslab.ai/marketslab/?case=sonoma-mixed) | Compare the sale-price linear rate for all 400 closed sales (+0.45%/month) with the preset competitive segment (+0.33%/month). |
+| [Boom-to-Cooling Inflection](https://willslab.ai/marketslab/?case=inflection-turn) | Compare the linear and quadratic fits across a simulated rise, peak and decline. |
+| [Rural Acreage & Outliers](https://willslab.ai/marketslab/?case=rural-acreage) | Inspect the full price distribution, two simulated non-arm’s-length transfers and 0.15–15 acre lots. |
+
+Switch cases on Import or open a case link. Demo edits stay in that session. **Resume your project** returns to the saved local draft. Every bundled transaction and property attribute is synthetic. The address points come from Sonoma County Open GIS. [Dataset provenance and reproduction](sample-data/DATA-PROVENANCE.md)
+
+## Privacy and network access
+
+Imports, fits and project storage run in your browser. Exploring a synthetic demo map can load federal imagery. Enabling the basemap in a user project reveals the viewport area to USGS and, in aerial view, Census. Find Address looks for project matches and can search a matching Sonoma, Marin or Napa public GIS. The separately labeled OpenStreetMap action sends the entered subject address to Nominatim. Census batch geocoding uses the file you upload on the Census website. The built HTML includes a Content Security Policy derived from the app’s service registries.

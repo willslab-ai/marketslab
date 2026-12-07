@@ -101,7 +101,7 @@
 }
 
 :root {
-  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --spacing-xs: 4px;
@@ -184,6 +184,42 @@ h1, h2, h3 {
 p {
   margin: 0;
   line-height: 1.5;
+}
+
+[hidden] { display: none !important; }
+
+#active-demo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.demo-bar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.demo-bar-meta strong {
+  color: var(--color-text-primary);
+}
+
+.demo-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.map-privacy-note {
+  margin-top: 6px;
 }
 
 input, select, button {
@@ -1068,6 +1104,46 @@ section.surface-panel {
 
 .fit-result { display: inline-block; }
 
+.chart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+
+#narrative-text { display: block; width: 100%; min-width: min(60ch, 70vw); margin: .5em 0 1em; }
+#market-exhibit { display: none; }
+
+@media print {
+  html:has(.printing-exhibit), body.printing-exhibit {
+    background: white;
+    color: #111827;
+    color-scheme: light;
+    min-height: auto;
+  }
+  body.printing-exhibit > :not(#market-exhibit) { display: none !important; }
+  body.printing-exhibit #market-exhibit {
+    display: block;
+    padding: 6mm;
+    font: 11pt/1.45 var(--font-ui);
+    break-inside: avoid;
+  }
+  #market-exhibit :is(h1, h2, h3) { color: #111827; }
+  #market-exhibit h1 { font-size: 20pt; }
+  #market-exhibit h2 { margin: 2mm 0 6mm; font-size: 13pt; }
+  #market-exhibit h3 { font-size: 11pt; }
+  #market-exhibit svg { width: 100%; max-height: none; margin: 3mm 0; }
+  #market-exhibit svg text { fill: #334155; }
+  #market-exhibit svg line { stroke: #d1d5db; }
+  #market-exhibit svg circle { fill: #456987; }
+  #market-exhibit svg polyline { stroke: #9a451b; }
+  #market-exhibit svg polyline[stroke-dasharray="7 4"] { stroke: #16694e; }
+  #exhibit-models { margin: 0 0 4mm; font-size: 9pt; }
+  #exhibit-verification, #market-exhibit footer { margin-top: 5mm; font-size: 9pt; color: #475569; }
+  #market-exhibit footer { border-top: 1px solid #cbd5e1; padding-top: 2mm; }
+}
+
 .trend-sale-count {
   margin: 0;
   text-align: right;
@@ -1166,6 +1242,10 @@ section.surface-panel {
 #map-toolbar {
   justify-content: space-between;
 }
+
+#map-toolbar > .field-note { flex: 1 1 18rem; }
+#live-map-status:empty { display: none; }
+#online-subject-address { margin-bottom: .5rem; }
 
 .map-viewport {
   position: relative;
@@ -1725,3 +1805,13 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
   }
 }
+
+#mapping-dialog { width: min(64rem, 94vw); max-height: 90vh; overflow: auto; }
+#mapping-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(10rem,1fr)); gap: .6rem; margin: 1rem 0; }
+#mapping-fields label, #paste-dialog label { display: grid; gap: .25rem; }
+#mapping-fields select { min-width: 0; width: 100%; }
+#mapping-statuses { display: flex; flex-wrap: wrap; gap: .8rem; margin: .8rem 0; }
+.mapping-preview { overflow-x: auto; }
+.mapping-preview th, .mapping-preview td { padding: .35rem .65rem; text-align: left; }
+#paste-dialog textarea { width: min(35rem,76vw); }
+#census-panel { margin-block: 1rem; }

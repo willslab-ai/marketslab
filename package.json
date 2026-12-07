@@ -1,6 +1,6 @@
 {
   "name": "marketslab",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Local-first, single-file open-source real estate market analysis workbench — interactive trend regressions, independent verification, market shape distributions, USGS street/aerial maps, and weighted comp ranking.",
   "type": "module",
   "license": "MIT",
@@ -24,7 +24,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test",
     "generate-sample": "node scripts/generate-sample.mjs"
   },
   "engines": {

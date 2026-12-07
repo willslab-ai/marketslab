@@ -1,95 +1,100 @@
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import vm from 'node:vm';
+import { demoScenarios } from '../src/lib/scenarios.js';
+import { addressKey, countyAddresses, nominatimSearchUrl } from '../src/lib/geocode.js';
+import { mapSources } from '../src/lib/map-layers.js';
+import { parseCsv } from '../src/lib/csv.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const rootDir = join(__dirname, '..');
-const srcDir = join(rootDir, 'src');
-const sampleDir = join(rootDir, 'sample-data');
-const distDir = join(rootDir, 'dist');
-const distSampleDir = join(distDir, 'sample');
+const root = fileURLToPath(new URL('../', import.meta.url));
+const src = join(root, 'src');
+const samples = join(root, 'sample-data');
+const dist = join(root, 'dist');
+const webSamples = join(dist, 'sample');
+mkdirSync(webSamples, { recursive: true });
 
-mkdirSync(distSampleDir, { recursive: true });
+const modules = new Map();
+const visiting = new Set();
+const definitions = [];
+const namedImport = /^import\s*\{([^}]*)\}\s*from\s*['"](\.\/[^'"]+)['"]\s*;/gm;
+const namedExport = /^export\s+(?=(?:async\s+)?(?:function|const|let|class)\s+([$\w]+))/gm;
 
-function stripModuleSyntax(code) {
-  // Remove static ES import blocks referencing local ./lib/ or sibling modules
-  let out = code.replace(/^import\s+[\s\S]*?from\s+['"]\.\/[^'"]+['"];\r?\n?/gm, '');
-  // Strip leading `export ` keyword on declarations
-  out = out.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '');
-  return out.trim();
+// Traverse the actual imports and retain each module's lexical scope. Reject
+// unsupported syntax or missing bindings instead of producing a partial bundle.
+function compile(file, entry = false) {
+  if (visiting.has(file)) throw new Error('Circular module import: ' + file);
+  if (modules.has(file)) return modules.get(file);
+  visiting.add(file);
+  const source = readFileSync(file, 'utf8');
+  const exports = new Set();
+  const code = source.replace(namedImport, (_, names, specifier) => {
+    const path = resolve(dirname(file), specifier);
+    if (!path.startsWith(join(src, 'lib') + sep)) {
+      throw new Error('Modules must be in src/lib: ' + specifier);
+    }
+    const dependency = compile(path);
+    const bindings = names.split(',').map(name => name.trim()).filter(Boolean).map(name => {
+      const [original, alias] = name.split(/\s+as\s+/);
+      if (!dependency.exports.has(original)) throw new Error(file + ' imports missing symbol ' + name);
+      return alias ? original + ': ' + alias : original;
+    });
+    return 'const { ' + bindings.join(', ') + ' } = ' + dependency.variable + ';';
+  }).replace(namedExport, (_, name) => {
+    exports.add(name);
+    return '';
+  });
+  if (/^\s*(?:import|export)\b(?!\s*:)/m.test(code)) throw new Error('Unsupported module syntax in ' + file);
+  visiting.delete(file);
+  const variable = 'module' + modules.size;
+  const label = '/* ' + relative(root, file).replaceAll('\\', '/') + ' */\n';
+  definitions.push(label + (entry ? code : 'const ' + variable + ' = (() => {\n' + code + '\nreturn { ' + [...exports].join(', ') + ' };\n})();'));
+  const compiled = { variable, exports };
+  modules.set(file, compiled);
+  return compiled;
 }
 
-const moduleOrder = [
-  join(srcDir, 'lib', 'theme.js'),
-  join(srcDir, 'lib', 'csv.js'),
-  join(srcDir, 'lib', 'stats.js'),
-  join(srcDir, 'lib', 'geocode.js'),
-  join(srcDir, 'app.js')
-];
-
-const bundledParts = moduleOrder.map((filePath) => {
-  const rel = filePath.slice(rootDir.length + 1).replace(/\\/g, '/');
-  return `/* === ${rel} === */\n${stripModuleSyntax(readFileSync(filePath, 'utf8'))}`;
-});
-
-// Embed lightweight synthetic CSV + sample subject metadata for offline file:// fallback
-let sampleEmbed = '';
-const sampleCsvPath = join(sampleDir, 'sonoma-synthetic-sample.csv');
-const sampleProjectPath = join(sampleDir, 'sonoma-synthetic-sample.market-project.json');
-if (existsSync(sampleCsvPath)) {
-  const csvText = readFileSync(sampleCsvPath, 'utf8');
-  let meta = { name: 'Sonoma Synthetic Demo', subject: {}, geocodes: {} };
-  if (existsSync(sampleProjectPath)) {
-    const proj = JSON.parse(readFileSync(sampleProjectPath, 'utf8'));
-    meta = {
-      name: proj.name,
-      subject: proj.subject,
-      geocodes: proj.geocodes
-    };
+compile(join(src, 'app.js'), true);
+const projectFile = 'sonoma-synthetic-sample.market-project.json';
+const original = JSON.parse(readFileSync(join(samples, projectFile), 'utf8'));
+const [, ...pointPool] = parseCsv(original.csv.text);
+const embedded = Object.fromEntries(demoScenarios.map(({ id, file }) => {
+  const data = readFileSync(join(samples, file));
+  copyFileSync(join(samples, file), join(webSamples, file));
+  // Reserved public points for teaching subjects, drawn from the same snapshot.
+  let address = original.subject.address;
+  let point = original.geocodes[addressKey(address)];
+  if (id !== 'sonoma-mixed') {
+    const used = new Set(parseCsv(data.toString('utf8')).slice(1).map(row => row[1]));
+    const row = pointPool.find(row => !used.has(row[1]));
+    if (!row) throw new Error('No unused public address point for ' + id);
+    address = row[1];
+    point = [Number(row[11]), Number(row[10])];
   }
-  sampleEmbed =
-    `window.__MARKETSLAB_SAMPLE_CSV__ = ${JSON.stringify(csvText)};\n` +
-    `window.__MARKETSLAB_SAMPLE_META__ = ${JSON.stringify(meta)};\n`;
+  if (!point) throw new Error('Missing public subject point for ' + id);
+  return [id, { file, address, point, gzip: gzipSync(data, { level: 9 }).toString('base64') }];
+}));
+copyFileSync(join(samples, projectFile), join(webSamples, projectFile));
+
+const origins = [...new Set([...Object.values(mapSources), ...countyAddresses.map(s => s.url), nominatimSearchUrl]
+  .map(url => new URL(url).origin))].sort();
+const policy = [
+  "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
+  'img-src data: blob:', 'connect-src blob: ' + origins.join(' '), "base-uri 'none'", "form-action 'none'"
+].join('; ');
+const js = "(() => {\n'use strict';\nwindow.__MARKETSLAB_SCENARIOS__ = " + JSON.stringify(embedded)
+  + ';\n' + definitions.join('\n\n') + '\n})();';
+const template = readFileSync(join(src, 'index.html'), 'utf8');
+for (const marker of ['BUILD_CSP', 'INLINE_STYLES', 'INLINE_SCRIPTS']) {
+  if (template.split('<!-- ' + marker + ' -->').length !== 2) throw new Error('Expected one HTML build marker: ' + marker);
 }
-
-const bundledJs = `(() => {\n'use strict';\n${sampleEmbed}\n${bundledParts.join('\n\n')}\n})();`;
-
-// Syntax-validate the bundled script before writing
-new vm.Script(bundledJs, { filename: 'marketslab.bundle.js' });
-
-const css = readFileSync(join(srcDir, 'styles.css'), 'utf8').trim();
-const htmlTemplate = readFileSync(join(srcDir, 'index.html'), 'utf8');
-
-// Escape </script> defensively inside inline script payload
-const safeJs = bundledJs.replace(/<\/script>/gi, '<\\/script>');
-// Use callback replacers so $ patterns (e.g. unit: '$') are never interpolated by String.prototype.replace
-const outputHtml = htmlTemplate
-  .replace('<!-- INLINE_STYLES -->', () => `<style>\n${css}\n  </style>`)
-  .replace('<!-- INLINE_SCRIPTS -->', () => `<script>\n${safeJs}\n  </script>`);
-
-if (outputHtml.includes('<!-- INLINE_STYLES -->') || outputHtml.includes('<!-- INLINE_SCRIPTS -->')) {
-  throw new Error('Build failed: template placeholders were not replaced.');
-}
-
-// Post-assembly verification: syntax-validate the exact inline <script> extracted from outputHtml
-const scriptBlocks = [...outputHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-if (!scriptBlocks.length) {
-  throw new Error('Build failed: inline <script> block missing from assembled HTML.');
-}
-for (const [idx, match] of scriptBlocks.entries()) {
-  new vm.Script(match[1], { filename: `dist/index.html#script-${idx}` });
-}
-
-writeFileSync(join(distDir, 'marketslab.html'), outputHtml, 'utf8');
-writeFileSync(join(distDir, 'index.html'), outputHtml, 'utf8');
-
-if (existsSync(sampleCsvPath)) {
-  copyFileSync(sampleCsvPath, join(distSampleDir, 'sonoma-synthetic-sample.csv'));
-}
-if (existsSync(sampleProjectPath)) {
-  copyFileSync(sampleProjectPath, join(distSampleDir, 'sonoma-synthetic-sample.market-project.json'));
-}
-
-const kb = (Buffer.byteLength(outputHtml, 'utf8') / 1024).toFixed(1);
-console.log(`Built dist/marketslab.html and dist/index.html (${kb} KB single-file, zero dependencies).`);
+const html = template
+  .replace('<!-- BUILD_CSP -->', () => '<meta http-equiv="Content-Security-Policy" content="' + policy + '">')
+  .replace('<!-- INLINE_STYLES -->', () => '<style>\n' + readFileSync(join(src, 'styles.css'), 'utf8') + '</style>')
+  .replace('<!-- INLINE_SCRIPTS -->', () => '<script>\n' + js.replace(/<\/script>/gi, '<\\/script>') + '\n</script>');
+for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]);
+const bytes = Buffer.byteLength(html);
+if (bytes >= 500_000) throw new Error('Standalone HTML is ' + bytes + ' bytes, exceeding the < 500,000 byte budget.');
+for (const file of ['marketslab.html', 'index.html']) writeFileSync(join(dist, file), html);
+console.log('Built dist/marketslab.html and dist/index.html (' + bytes + ' bytes each), plus dist/sample/.');

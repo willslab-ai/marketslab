@@ -1,4 +1,5 @@
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { parseCsv } from '../src/lib/csv.js';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -92,7 +93,7 @@ async function fetchPublicAddresses() {
   const collected = [];
   const pageSize = 2000;
 
-  for (let offset = 0; offset < 8000; offset += pageSize) {
+  for (let offset = 0; offset < 8000; ) {
     const params = new URLSearchParams({
       f: 'json',
       where: "(ZipCode LIKE '95404%' OR ZipCode LIKE '95409%') AND (Unit IS NULL OR Unit = '')",
@@ -137,7 +138,8 @@ async function fetchPublicAddresses() {
       });
     }
 
-    if (!data.exceededTransferLimit && data.features.length < pageSize) break;
+    offset += data.features.length;
+    if (!data.features.length || (!data.exceededTransferLimit && data.features.length < pageSize)) break;
   }
 
   // Deduplicate by normalized street+zip
@@ -263,7 +265,7 @@ function formatDateIso(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-async function main() {
+async function refreshSonoma() {
   console.log('Querying Sonoma County public GIS address points...');
   const allAddresses = await fetchPublicAddresses();
   console.log(`Fetched ${allAddresses.length} unique public address points.`);
@@ -429,8 +431,7 @@ async function main() {
   ];
   const csvText = csvLines.join('\n') + '\n';
   const csvPath = join(sampleDir, 'sonoma-synthetic-sample.csv');
-  writeFileSync(csvPath, csvText, 'utf8');
-  console.log(`Wrote ${csvPath} (${rows.length} rows, ${Buffer.byteLength(csvText)} bytes).`);
+
 
   // Build map extent from all closed sales + subject
   const closedPoints = [
@@ -502,32 +503,48 @@ async function main() {
 
   const projectJson = JSON.stringify(project);
   const projectPath = join(sampleDir, 'sonoma-synthetic-sample.market-project.json');
+  writeFileSync(csvPath, csvText, 'utf8');
+  console.log(`Wrote ${csvPath} (${rows.length} rows, ${Buffer.byteLength(csvText)} bytes).`);
   writeFileSync(projectPath, projectJson, 'utf8');
   console.log(
     `Wrote ${projectPath} (${(Buffer.byteLength(projectJson) / 1024 / 1024).toFixed(2)} MB, subject: ${subjectAddr.address}).`
   );
 
-  // Write provenance documentation
-  const provenance = `# Sample Dataset Provenance
-
-The sample files in this directory (\`sonoma-synthetic-sample.csv\` and \`sonoma-synthetic-sample.market-project.json\`) are **100% synthetic market records** created for demonstration and testing of MarketsLab.
-
-## What Is Real vs. Synthetic
-
-| Component | Source | Rights / License |
-|---|---|---|
-| **Street Addresses & Coordinates** | Sonoma County Open GIS Public Address Points (\`BASEPublic/Addresses_Public\`, queried directly from \`socogis.sonomacounty.ca.gov\`) | Public government open geospatial data |
-| **Sale Prices, Dates, Living Area, Lot Size, Year Built, DOM, Original List Price, Statuses** | **100% synthetically generated** by \`scripts/generate-sample.mjs\` using a deterministic PRNG | MIT (no real MLS or transaction records) |
-| **Streets & Aerial Basemaps** | USGS National Map (\`USGSTopo\`) & USDA NAIP Imagery via USGS (\`USGSImageryOnly\`) | U.S. federal public domain |
-| **Road Overlay** | U.S. Census Bureau TIGERweb (\`Transportation\`) | U.S. federal public domain |
-
-**Disclaimer:** None of the sale prices, closing dates, listing statuses, or property characteristics in the sample files correspond to actual MLS listings or real estate transactions. They exist solely to demonstrate MarketsLab's trend regressions, distributions, maps, and comparable ranking on authentic street geometry.
-`;
-  writeFileSync(join(sampleDir, 'DATA-PROVENANCE.md'), provenance, 'utf8');
-  console.log('Wrote DATA-PROVENANCE.md.');
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Derive the two teaching cases from the checked-in public point snapshot.
+// Only address and geometry cross over. All market attributes are simulated here.
+function generateTeachingCases() {
+  const [header, ...pool] = parseCsv(readFileSync(join(sampleDir, 'sonoma-synthetic-sample.csv'), 'utf8'));
+  for (const [scenario, seed] of [['inflection-turn', 42107], ['rural-acreage', 90431]]) {
+    const rng = createRng(seed);
+    const rural = scenario === 'rural-acreage';
+    const count = 380;
+    const lines = [[...header, 'Transaction Type'].join(',')];
+    for (let i = 0; i < count; i++) {
+      const source = pool[(37 * i + (rural ? 41 : 13)) % pool.length];
+      const t = i / (count - 1);
+      const living = Math.round(1450 + rng() * 1000);
+      const acres = i === 0 ? 0.15 : i === count - 1 ? 15 : 0.15 * 100 ** rng();
+      const lot = Math.round(rural ? acres * 43560 : 4500 + rng() * 7500);
+      const normalPrice = rural
+        ? 290000 + living * 180 + Math.sqrt(acres) * 44000 + gaussian(rng) * 33000
+        : 580000 + 1150000 * t - 900000 * t ** 2 + (living - 1900) * 95 + gaussian(rng) * 16000;
+      const outlier = rural && (i === 76 || i === 275);
+      const price = outlier ? (i === 76 ? 75000 : 2250000) : Math.round(normalPrice / 500) * 500;
+      const row = [
+        (rural ? 'ACR-' : 'TURN-') + (i + 1), source[1], 'Closed',
+        formatDateIso(Date.UTC(2024, 11, 1) + 86400000 * Math.round(t * 729)), price,
+        living, lot, 1950 + Math.floor(rng() * 74), 5 + Math.floor(rng() * 72),
+        Math.round(normalPrice * (1.01 + 0.03 * rng()) / 500) * 500, source[10], source[11],
+        outlier ? 'Simulated non-arm’s-length' : 'Simulated market sale'
+      ];
+      lines.push(row.map(csvEscape).join(','));
+    }
+    writeFileSync(join(sampleDir, scenario + '.csv'), lines.join('\n') + '\n');
+    console.log('Generated ' + scenario + ' (' + count + ' synthetic closed sales).');
+  }
+}
+
+if (process.argv.includes('--refresh-sonoma')) await refreshSonoma();
+generateTeachingCases();
