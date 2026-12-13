@@ -1,3 +1,4 @@
+import { setupControls } from './lib/controls.js';
 import { getVisibleFilters } from './lib/filter-visibility.js';
 import { demoScenarios, scenarioById, scenarioCsv } from './lib/scenarios.js';
 import {
@@ -391,14 +392,19 @@ const sharedPriceFormat = new Intl.NumberFormat('en-US', {
 });
 
 function addSharedRange(parent, title, first, ranges, market = '') {
-  const group = document.createElement('fieldset');
-  const legend = document.createElement('legend');
-  legend.textContent = title;
+  const group = document.createElement('div');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', title);
+  const header = document.createElement('div');
+  header.className = 'range-heading';
+  const label = document.createElement('span');
+  label.textContent = title;
   const values = document.createElement('div');
   values.className = 'filter-values';
   const track = document.createElement('div');
   track.className = 'filter-track';
-  group.append(legend, values, track);
+  header.append(label, values);
+  group.append(header, track);
   const names = first === 0 ? ['Start', 'End'] : ['Min', 'Max'];
   for (const [offset, name] of names.entries()) {
     const index = first + offset;
@@ -428,16 +434,8 @@ for (const [key, title, ranges] of [
 ]) {
   const group = document.createElement('div');
   group.className = 'filter-column';
-  const heading = document.createElement('div');
-  heading.className = 'filter-heading';
-  const label = document.createElement('h3');
-  label.textContent = title;
-  heading.append(label);
-  const fields = document.createElement('div');
-  fields.className = 'filter-market';
-  group.append(heading, fields);
-  filterFields[key + 'Price'] = addSharedRange(fields, 'Sale Price', 2, ranges, title);
-  filterFields[key + 'PerSf'] = addSharedRange(fields, 'Sale Price/SF', 4, ranges, title);
+  filterFields[key + 'Price'] = addSharedRange(group, 'Sale Price', 2, ranges, title);
+  filterFields[key + 'PerSf'] = addSharedRange(group, 'Sale Price/SF', 4, ranges, title);
   sharedFilterGrid.append(group);
 }
 
@@ -446,7 +444,7 @@ function updateFilterVisibility(view) {
   for (const [key, field] of Object.entries(filterFields)) field.hidden = !visible[key];
   filterFields.marketPrice.closest('.filter-column').hidden = !visible.marketPrice;
   filterFields.segmentPrice.closest('.filter-column').hidden = !visible.segmentPrice;
-  sharedFilterGrid.dataset.filterMode = visible.marketPerSf || visible.segmentPerSf ? 'full' : 'compact';
+  sharedFilterToggle.textContent = visible.segmentPrice ? 'Segment filters' : 'Market filters';
 }
 
 function syncSharedFilterControls() {
@@ -637,9 +635,11 @@ function drawMarketShape() {
 }
 
 const mapTab = document.querySelector('#map-tab');
-const compTab = document.querySelector('#comp-tab');
+const controls = setupControls();
+const comparableMode = document.querySelector('#comp-mode');
+const salesMode = document.querySelector('#sales-mode');
+let lastMapMode = 'map';
 const compControls = document.querySelector('#comp-controls');
-const compPriorityNote = document.querySelector('#comp-priority-note');
 const compResults = document.querySelector('#comp-results');
 const compCount = document.querySelector('#comp-count');
 const compWeights = ['distance', 'recency', 'living'].map((field) => document.querySelector('#comp-' + field));
@@ -649,7 +649,6 @@ let compFrame = 0;
 let compFilteredSales = [];
 let compSceneLayer;
 const mapPanel = document.querySelector('#map-panel');
-const mapToolbar = document.querySelector('#map-toolbar');
 const mapMetric = document.querySelector('#map-metric');
 let mapLayer = 'streets';
 const mapLayerControl = document.querySelector('#map-layer-control');
@@ -658,7 +657,6 @@ const mapLayerOptions = mapLayerControl.querySelectorAll('[data-layer]');
 const fitMapButton = document.querySelector('#map-fit');
 let mappedPositions = [];
 const mapSvg = document.querySelector('#sales-map');
-const mapViewport = mapSvg.closest('.map-viewport');
 const mapAssets = { extent: null, locations: Object.create(null) };
 let mapView = { x: 0, y: 0, width: mapWidth, height: mapHeight };
 const mapGesture = createMapGesture();
@@ -755,23 +753,30 @@ function openMapView(view) {
   if (demoScenarioId) liveMapAllowed = true;
   selectPanel(view);
 }
-mapTab.onclick = () => openMapView('map');
-compTab.onclick = () => openMapView('comps');
-function scheduleCompUpdate() {
-  if (compFrame) return;
-  compFrame = requestAnimationFrame(() => {
-    compFrame = 0;
-    saveChartState();
-    if (preferredView === 'comps') drawCompResults();
-  });
+mapTab.onclick = () => openMapView(lastMapMode);
+salesMode.onclick = () => openMapView('map');
+document.querySelector('#edit-subject').onclick = () => selectPanel('subject');
+document.querySelector('#zoom-in').onclick = () => zoomMap(0.67);
+document.querySelector('#zoom-out').onclick = () => zoomMap(1.5);
+comparableMode.onclick = () => openMapView('comps');
+function updateComparables() {
+  compFrame = 0;
+  saveChartState();
+  if (preferredView === 'comps') drawCompResults();
 }
 for (const input of [compCount, ...compWeights]) {
-  input.addEventListener('input', scheduleCompUpdate);
+  input.addEventListener('input', () => {
+    if (!compFrame) compFrame = requestAnimationFrame(updateComparables);
+  });
+  input.addEventListener('change', () => {
+    if (input === compCount) compCount.value = requestedCompCount();
+    // Finish the last adjustment before a pin can be selected from the new ranking.
+    if (compFrame) {
+      cancelAnimationFrame(compFrame);
+      updateComparables();
+    }
+  });
 }
-compCount.addEventListener('change', () => {
-  compCount.value = requestedCompCount();
-  scheduleCompUpdate();
-});
 
 function setMapLayer(layer) {
   mapLayer = layer;
@@ -836,9 +841,11 @@ function fitMappedSales() {
     top = Math.min(top, y);
     bottom = Math.max(bottom, y);
   }
+  // Allow room for the full height of the numbered pins on smaller screens.
+  const padding = preferredView === 'comps' ? (mapSvg.clientWidth < 520 ? 1.55 : 1.32) : 1.2;
   const width = Math.min(
     mapWidth,
-    Math.max(minMapWidth, (right - left) * 1.2, (((bottom - top) * mapWidth) / mapHeight) * 1.2)
+    Math.max(minMapWidth, (right - left) * padding, (((bottom - top) * mapWidth) / mapHeight) * padding)
   );
   const height = (width * mapHeight) / mapWidth;
   setMapView((left + right - width) / 2, (top + bottom - height) / 2, width);
@@ -933,15 +940,26 @@ function requestedCompCount() {
 
 function sizeCompPin(pin) {
   const zoom = mapWidth / mapView.width;
-  const scale = Math.min(1.9, 1.12 + Math.log2(zoom) * 0.12) / zoom;
+  const scale = Math.min(1.9, 1.12 + Math.log2(zoom) * 0.12) / zoom *
+    Math.min(2.5, Math.max(1, 820 / (mapSvg.clientWidth || 820)));
   pin.setAttribute('transform', 'translate(' + pin.dataset.pinPoint + ') scale(' + scale + ')');
 }
+
+new ResizeObserver(() => {
+  for (const pin of mapSvg.querySelectorAll('[data-pin-point]')) sizeCompPin(pin);
+}).observe(mapSvg);
 
 function drawCompPin(layer, point, label, color, textColor, description) {
   const chartColors = getChartColors(activeTheme);
   const pin = mapNode('g', { 'data-pin-point': point.join(' '), 'aria-label': description });
   const title = mapNode('title', {});
   title.textContent = description;
+  if (label !== 'S') {
+    pin.dataset.rank = label;
+    pin.setAttribute('role', 'button');
+    pin.setAttribute('tabindex', '0');
+    pin.setAttribute('aria-pressed', 'false');
+  }
   pin.append(title);
   pin.append(
     mapNode('path', {
@@ -988,34 +1006,44 @@ function buildCompSelection(filtered) {
     subjectKey, subjectLocation, subjectLiving: living, endDate: cutoffs[1] * dayMs, weights: compPriorityWeights()
   });
   const ranked = selection.ranked.slice(0, requestedCompCount());
-  const table = compResults.querySelector('tbody');
-  table.replaceChildren();
+  const list = compResults.querySelector('ol');
+  list.replaceChildren();
   compResults.hidden = !ranked.length;
+  controls.setResults(ranked.length > 0);
   ranked.forEach(({ sale, distance, score }, index) => {
-    const row = document.createElement('tr');
-    const diff = living && sale.living ? (sale.living - living).toLocaleString('en-US', { signDisplay: 'exceptZero' }) + ' SF' : '—';
-    for (const value of [
-      index + 1,
-      sale.street || 'Address unavailable',
-      compMoney.format(sale.price),
-      distance === null ? '—' : distance.toFixed(2) + ' mi',
-      filterDate.format(sale.date),
-      diff,
-      Math.round(score)
-    ]) {
-      const cell = document.createElement('td');
-      cell.textContent = value;
-      row.append(cell);
+    const row = document.createElement('li');
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.dataset.rank = String(index + 1);
+    card.setAttribute('aria-pressed', 'false');
+    const diff = living && sale.living ? (sale.living - living).toLocaleString('en-US', { signDisplay: 'exceptZero' }) + ' SF' : 'Size unknown';
+    const fields = [
+      ['rank', index + 1],
+      ['address', sale.street || 'Address unavailable'],
+      ['price', compMoney.format(sale.price)],
+      ['details', [filterDate.format(sale.date), distance === null ? 'Distance unknown' : distance.toFixed(2) + ' mi', diff].join(' · ')],
+      ['score', 'Score ' + Math.round(score)]
+    ];
+    for (const [name, value] of fields) {
+      const span = document.createElement('span');
+      span.className = name;
+      span.textContent = value;
+      card.append(span);
     }
-    table.append(row);
+    row.append(card);
+    list.append(row);
   });
   const count = selection.ranked.length;
-  const status = ranked.length + ' suggested comps from ' + count + ' eligible sales · ' +
-    selection.located + '/' + count + ' sales with coordinates · Active factors: ' + selection.factors.join(', ') + '.';
-  const subjectPoint = usablePoint(subjectLocation) && insideExtent(subjectLocation, mapAssets.extent)
-    ? projectLocation(subjectLocation) : null;
+  const status = ranked.length + ' of ' + count + ' eligible sales · ' + selection.located + ' located' +
+    (count ? '\nActive factors · ' + selection.factors.join(', ') : '');
+  const subjectPoint = projectedSubject();
   return { ranked, subjectPoint, status };
 }
+function projectedSubject() {
+  const point = projectGeocodes[addressKey(subjectPostalAddress())];
+  return usablePoint(point) && insideExtent(point, mapAssets.extent) ? projectLocation(point) : null;
+}
+
 function drawMapBase() {
   const chartColors = getChartColors(activeTheme);
   mapSvg.replaceChildren(mapNode('rect', { width: mapWidth, height: mapHeight, fill: chartColors.mapCanvas }));
@@ -1080,10 +1108,91 @@ function drawMapGuides() {
   label(x, mapView.y + 30 * scale, '↑ N');
 }
 
+const inspection = document.querySelector('#map-inspect');
+let selectedRank = null;
+let tapOrigin;
+mapSvg.addEventListener('pointerdown', event => {
+  tapOrigin = event.isPrimary ? [event.clientX, event.clientY] : null;
+});
+mapSvg.addEventListener('click', event => {
+  if (event.detail && (!tapOrigin || Math.hypot(event.clientX - tapOrigin[0], event.clientY - tapOrigin[1]) > 5)) {
+    event.stopImmediatePropagation();
+  }
+}, true);
+
+function highlightRank(rank) {
+  for (const item of mapPanel.querySelectorAll('[data-rank]')) {
+    item.classList.toggle('highlight', item.dataset.rank === rank);
+    item.setAttribute('aria-pressed', String(item.dataset.rank === selectedRank));
+  }
+}
+
+function clearInspection() {
+  selectedRank = null;
+  inspection.hidden = true;
+  inspection.replaceChildren();
+  highlightRank(null);
+}
+
+function inspectSale(text) {
+  inspection.hidden = false;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'btn btn-secondary btn-small';
+  close.textContent = 'Close';
+  close.onclick = clearInspection;
+  inspection.replaceChildren(document.createTextNode(text), close);
+}
+
+function selectRank(rank, fromPin) {
+  const card = compResults.querySelector('[data-rank="' + rank + '"]');
+  if (!card) return;
+  if (selectedRank === rank) return clearInspection();
+  selectedRank = rank;
+  highlightRank(rank);
+  if (fromPin) controls.revealCard(card);
+  const pin = mapSvg.querySelector('[data-rank="' + rank + '"]');
+  if (pin && !fromPin) {
+    const [x, y] = pin.dataset.pinPoint.split(' ').map(Number);
+    if (Math.abs(x - mapView.x - mapView.width / 2) > mapView.width * 0.44 ||
+        Math.abs(y - mapView.y - mapView.height / 2) > mapView.height * 0.38) {
+      setMapView(x - mapView.width / 2, y - mapView.height / 2, mapView.width);
+      saveChartState();
+    }
+  }
+  const details = Array.from(card.children, span => span.textContent);
+  if (!pin) details.push('Not mapped');
+  inspectSale(details.join(' · '));
+}
+
+for (const area of [mapSvg, compResults]) {
+  for (const eventName of ['pointerover', 'focusin', 'pointerout', 'focusout']) {
+    area.addEventListener(eventName, event => {
+      const item = event.target.closest('[data-rank]');
+      if (!item || item.contains(event.relatedTarget)) return;
+      highlightRank(eventName.endsWith('out') ? selectedRank : item.dataset.rank);
+    });
+  }
+  area.addEventListener('click', event => {
+    const item = event.target.closest('[data-rank]');
+    if (item) selectRank(item.dataset.rank, area === mapSvg);
+  });
+}
+mapSvg.addEventListener('keydown', event => {
+  if (event.target.dataset.rank && ['Enter', ' '].includes(event.key)) {
+    event.preventDefault();
+    selectRank(event.target.dataset.rank, true);
+  }
+});
+
 function drawCompResults() {
   const pins = mapSvg.querySelector('#comp-pins');
   if (!pins) return;
+  // A scheduled slider redraw may arrive just after focus moves to a pin or card.
+  const focused = document.activeElement;
+  const focusArea = focused?.dataset.rank && (pins.contains(focused) ? pins : compResults.contains(focused) ? compResults : null);
   const chartColors = getChartColors(activeTheme);
+  clearInspection();
   const comp = buildCompSelection(compFilteredSales);
   mappedPositions = comp.ranked.flatMap((item) => item.position ? [item.position] : []);
   if (comp.subjectPoint) mappedPositions.push(comp.subjectPoint);
@@ -1103,6 +1212,10 @@ function drawCompResults() {
   if (comp.subjectPoint) {
     drawCompPin(pins, comp.subjectPoint, 'S', chartColors.subjectPin, chartColors.subjectPinText, 'Subject');
   }
+  if (focusArea) {
+    const replacement = focusArea.querySelector('[data-rank="' + focused.dataset.rank + '"]');
+    (replacement ?? compCount).focus({ preventScroll: true });
+  }
 }
 
 function drawCompMap(mapped, filtered) {
@@ -1113,6 +1226,7 @@ function drawCompMap(mapped, filtered) {
     compSceneLayer = mapLayer;
     dots = mapNode('g', { id: 'comp-background-sales', fill: chartColors.compBackgroundDot, opacity: 0.62, 'aria-hidden': 'true' });
     mapSvg.append(dots, mapNode('g', { id: 'comp-pins' }));
+    mapSvg.setAttribute('role', 'group');
     mapSvg.setAttribute('aria-label', 'Map of filtered sales, the subject, and ranked comparable sales');
     updateMapView();
   }
@@ -1140,12 +1254,18 @@ function drawMarketMap() {
       fractionDigits: 1
     }
   };
+  clearInspection();
   const compMode = preferredView === 'comps';
-  document.querySelector('#map-missing').hidden = Boolean(currentMap);
+  document.querySelector('#map-subject').textContent = [
+    livingInput.value && livingInput.value + ' SF',
+    lotInput.value && lotInput.value + ' SF lot'
+  ].filter(Boolean).join(' · ') || 'Subject size not set';
   compControls.hidden = !compMode;
-  compPriorityNote.hidden = !compMode;
   mapMetric.closest('label').hidden = compMode;
-  if (!compMode) compResults.hidden = true;
+  if (!compMode) {
+    compResults.hidden = true;
+    controls.setResults(false);
+  }
   const fitLabel = compMode ? 'Fit Subject and Comps' : 'Fit All Sales';
   fitMapButton.title = fitLabel;
   fitMapButton.setAttribute('aria-label', fitLabel);
@@ -1163,6 +1283,7 @@ function drawMarketMap() {
     const location = Object.hasOwn(mapAssets.locations, sale.rowId) ? mapAssets.locations[sale.rowId] : null;
     return location ? [{ sale, location, position: projectLocation(location), value: selected.value(sale) }] : [];
   });
+  document.querySelector('#map-missing').hidden = Boolean(currentMap) || mapped.length === market.length;
   const legend = document.querySelector('#map-legend');
   legend.hidden = compMode;
   if (compMode) {
@@ -1198,11 +1319,11 @@ function drawMarketMap() {
     mapped.length.toLocaleString() +
     ' of ' +
     market.length.toLocaleString() +
-    ' filtered closed sales mapped · ' +
-    (market.length - mapped.length).toLocaleString() +
-    ' unplaced' +
+    ' closed sales mapped' +
+    (market.length > mapped.length ? ' · ' + (market.length - mapped.length).toLocaleString() + ' unplaced' : '') +
     (missing ? ' · ' + missing.toLocaleString() + ' missing ' + selected.label.toLowerCase() : '');
   drawMapBase();
+  mapSvg.setAttribute('role', 'img');
   mapSvg.setAttribute('aria-label', 'Map of filtered closed sales');
   const definitions = mapNode('defs', {});
   const halos = mapNode('g', { class: 'map-sale-halos', 'aria-hidden': 'true' });
@@ -1240,7 +1361,14 @@ function drawMarketMap() {
       sale.locationSource
     ].filter(Boolean).join('\n');
     dot.append(tooltip);
+    dot.onclick = () => inspectSale(tooltip.textContent.split('\n').join(' · '));
     mapSvg.append(dot);
+  }
+  const subject = projectedSubject();
+  if (subject) {
+    drawCompPin(mapSvg, subject, 'S', chartColors.subjectPin, chartColors.subjectPinText, 'Subject');
+    mappedPositions.push(subject);
+    fitMapButton.disabled = false;
   }
   updateMapView();
 }
@@ -1255,7 +1383,7 @@ const pageHelp = {
     title: 'Import',
     topics: [
       ['Load sales', 'Choose or drop a CSV, TSV or text file, or paste a table. Map sale date and price, select closed statuses or confirm that all rows are closed, then check the parsed preview.'],
-      ['Prepare the map', 'CSV coordinates plot offline. Export missing addresses for Census batch geocoding, or locate addresses by ZIP using county GIS. Load U.S. Basemap adds imagery to the current map.'],
+      ['Prepare the map', 'CSV coordinates plot offline. Export missing addresses for Census batch geocoding, or locate addresses by ZIP using county GIS. Load basemap adds imagery to the current map.'],
       ['Save your work', 'Save Project bundles your CSV, subject, filters, and loaded map into one .market-project.json file so you can reopen it offline anytime.']
     ]
   },
@@ -1286,17 +1414,18 @@ const pageHelp = {
   map: {
     title: 'Map',
     topics: [
-      ['Prepare the map', 'Load U.S. Basemap requests only the visible USGS tiles and, in Aerial view, one Census road overlay. Save Offline Map Pack keeps imagery for the loaded view (64 images or 6 MB maximum).'],
+      ['Prepare the map', 'Load basemap requests only the visible USGS tiles and, in Aerial view, one Census road overlay. Save pack keeps imagery for the loaded view (64 images or 6 MB maximum).'],
+      ['Change display', 'Choose Comparables to rank filtered sales without moving the map. Use Controls to adjust the filters.'],
       ['Read the sales', 'Color closed sales by price, $/SF, lot size, year built, living area, DOM, or sale-to-original-list ratio in five quintile bands.'],
       ['Navigate', 'Drag to pan, scroll to zoom, and use the upper-right controls to toggle Streets vs. Aerial with streets or fit all visible sales.']
     ]
   },
   comps: {
-    title: 'Comp Suggester',
+    title: 'Map · Comparables',
     topics: [
-      ['Choose comparison factors', 'Recency works without coordinates. Living area and distance contribute when comparable measurements are available for the subject and eligible sales. See coverage and active factors below the map.'],
+      ['Choose comparison factors', 'Recency works without coordinates. Living area and distance contribute when comparable measurements are available for the subject and eligible sales. See coverage and active factors in Map controls.'],
       ['Set the priorities', 'Choose how many comps to shortlist and weight Distance, Recency, and Living Area with the priority sliders.'],
-      ['Review the shortlist', 'The S pin marks the subject and numbered pins correspond to the ranked table below the map.']
+      ['Review the shortlist', 'The S pin marks the subject and numbered pins match the ranked cards in Map controls. Select either to inspect a sale. Lower scores rank first.']
     ]
   }
 };
@@ -1358,7 +1487,7 @@ const walkthroughSteps = [
   },
   {
     title: 'Explore the market map',
-    tab: mapTab,
+    tab: salesMode,
     actions: [
       'Color closed sales by price, $/SF, size, age, DOM, or sale/list ratio.',
       'Drag to pan, scroll to zoom, and toggle between USGS Streets and Aerial with streets.'
@@ -1366,7 +1495,7 @@ const walkthroughSteps = [
   },
   {
     title: 'Review ranked comparable candidates',
-    tab: compTab,
+    tab: comparableMode,
     actions: [
       'Adjust Distance, Recency, and Living Area priority points to see the map pins and shortlist update live.',
       'Review distance, closing date, and living area differences before choosing comps.'
@@ -1437,6 +1566,7 @@ walkthroughNext.onclick = () => {
 walkthroughGo.onclick = goToWalkthroughTab;
 
 function selectPanel(view) {
+  const switchingMap = preferredView === 'map' || preferredView === 'comps';
   preferredView = view;
   pageHelpButton.setAttribute('aria-label', 'Help for ' + (pageHelp[view] ?? pageHelp.import).title);
   mapLayerControl.open = false;
@@ -1445,7 +1575,8 @@ function selectPanel(view) {
   sharedFilters.hidden = !sales.length || !['trend', 'shape', 'map', 'comps'].includes(view);
   if (!sharedFilters.hidden) {
     const panel = hasMap ? mapPanel : view === 'trend' ? trendPanel : shapePanel;
-    panel.querySelector('.view-filter-slot').append(sharedFilters);
+    const slot = panel.querySelector('.view-filter-slot');
+    if (sharedFilters.parentElement !== slot) slot.append(sharedFilters);
     updateFilterVisibility(view);
     syncSharedFilterControls();
   }
@@ -1453,7 +1584,7 @@ function selectPanel(view) {
   trendPanel.hidden = view !== 'trend';
   shapePanel.hidden = view !== 'shape';
   mapPanel.hidden = !hasMap;
-  mapPanel.setAttribute('aria-labelledby', view === 'comps' ? 'comp-tab' : 'map-tab');
+  controls.select(hasMap ? mapPanel : view === 'trend' ? trendPanel : view === 'shape' ? shapePanel : null);
   importPanel.hidden = view !== 'import';
   subjectPanel.hidden = view !== 'subject';
   trendTab.setAttribute('aria-pressed', String(view === 'trend'));
@@ -1462,11 +1593,14 @@ function selectPanel(view) {
   shapeTab.setAttribute('aria-pressed', String(view === 'shape'));
   if (view === 'trend') drawTrend();
   if (view === 'shape') drawMarketShape();
-  mapTab.setAttribute('aria-pressed', String(view === 'map'));
-  compTab.setAttribute('aria-pressed', String(view === 'comps'));
+  mapTab.setAttribute('aria-pressed', String(hasMap));
+  salesMode.setAttribute('aria-pressed', String(view === 'map'));
+  comparableMode.setAttribute('aria-pressed', String(view === 'comps'));
   if (hasMap) {
     drawMarketMap();
-    if (mapView.width === mapWidth && mappedPositions.length > 1) fitMappedSales();
+    if (!switchingMap && mapView.width === mapWidth && mappedPositions.length > 1) fitMappedSales();
+    if (lastMapMode !== view) mapPanel.querySelector('.control-body').scrollTop = 0;
+    lastMapMode = view;
   }
 }
 
@@ -1635,7 +1769,8 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
   const dateLabel = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
   for (let i = 0; i <= 4; i++) {
     const date = chartFirst + ((chartLast - chartFirst) * i) / 4;
-    mark('text', { x: x(date), y: 326, 'text-anchor': 'middle' }, dateLabel.format(date));
+    const tick = mark('text', { x: x(date), y: 326, 'text-anchor': 'middle' }, dateLabel.format(date));
+    if (i % 2) tick.classList.add('minor-tick');
   }
   for (const point of points) {
     const dot = mark('circle', { cx: x(point.date), cy: y(point.price), r: 3.3, fill: chartColors.dot, opacity: chartColors.dotOpacity });
@@ -1982,7 +2117,7 @@ function showReport(result) {
   trendTab.disabled = !sales.length;
   shapeTab.disabled = !sales.length;
   mapTab.disabled = !sales.length;
-  compTab.disabled = !sales.length;
+  salesMode.disabled = comparableMode.disabled = !sales.length;
   const details = document.querySelector('#report');
   details.replaceChildren();
   function add(parent, tag, text, className) {
@@ -2700,6 +2835,7 @@ function setSubjectFields(subject) {
 }
 
 function resetProjectControls() {
+  lastMapMode = 'map';
   model.value = 'linear';
   degree.value = '3';
   unit.value = 'percent';
@@ -2730,6 +2866,7 @@ function setProject(state, imported, pack, location = null, scenarioId = null) {
     demoScenarioId = scenarioId;
     if (previousDemo && !scenarioId) updateScenarioUrl(null);
     document.querySelector('#active-demo').hidden = !scenarioId;
+    document.querySelector('#sample-badge').hidden = !scenarioId;
     if (scenarioId) {
       const activeScenario = scenarioById(scenarioId);
       scenarioPicker.value = scenarioId;
@@ -2762,7 +2899,7 @@ function setProject(state, imported, pack, location = null, scenarioId = null) {
     } else {
       status.textContent = 'Choose a file, paste a table or open a demo to begin.';
       document.querySelector('#report').replaceChildren();
-      for (const tab of [trendTab, shapeTab, mapTab, compTab]) tab.disabled = true;
+      for (const tab of [trendTab, shapeTab, mapTab, salesMode, comparableMode]) tab.disabled = true;
     }
     useMapFile(pack);
     if (currentMap) reportMapFile('Map restored with this project.');

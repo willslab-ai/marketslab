@@ -12,7 +12,13 @@ The **Column & Status Mapper** opens when a date, price, status or lot unit need
 
 Native CSV coordinates take precedence. For missing locations, export a **U.S. Census batch** address file, upload it on the linked Census form and drop the returned `GeocodeResults.csv` into MarketsLab. Each batch contains an opaque row identifier and postal address fields. The app splits large exports at the Census row and byte limits. Review exact, non-exact, tied and unmatched results, or download the unmatched records. Census points are **address-range estimates**. [Census batch form](https://geocoding.geo.census.gov/geocoder/locations/addressbatch?form)
 
-The map plots available locations offline. **Load U.S. Basemap (USGS)** enables viewport requests for an imported market. Topo and aerial imagery come from USGS and the aerial road overlay comes from Census TIGERweb. Save an offline pack to reuse imagery. The Comp Suggester shows coordinate coverage and ranks filtered sales using available distance, recency and living-area evidence.
+The map plots available locations offline. **Load basemap** enables viewport requests for an imported market. Topo and aerial imagery come from USGS and the aerial road overlay comes from Census TIGERweb. Use **Save pack** to reuse imagery offline. Switch between **Market Sales** and **Comparables** on the same map. Both modes keep the date and price filters, basemap, zoom and position. Use the fit button to frame the current pins. The **S** pin marks the subject when its location is available.
+
+**Comparables** shows coordinate coverage and ranks filtered sales using available distance, recency and living-area evidence. Check the active factors before interpreting a score. Select **Results** to jump to the ranked cards or **Filters** to return. Hover over a card to highlight its marker, or select a numbered marker to reveal the corresponding card. A sale without a location still appears in the list.
+
+## Adjust the view
+
+Trends, Shape and Map have a shared **Controls** button on desktop. Hide the panel to give the chart or map more room. On small screens, tap the bottom bar or drag it upward to open, then use **Expand** or **Half** to change its height. Map **Expand** enlarges the map itself. Choose **Restore** or press Escape to return.
 
 ## Trends, distributions and workfiles
 
