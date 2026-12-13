@@ -42,8 +42,8 @@ Built by **Will Cunningham** ([WillsLab.ai](https://willslab.ai)) through collab
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="./docs/assets/screen-comps.jpg" alt="Comp Suggester ranking six sales around a subject" width="100%">
-<p><strong>Rank your comps.</strong> The Comp Suggester weighs distance, recency and living area however you choose, then pins the best matches around your subject.</p>
+<img src="./docs/assets/screen-comps.jpg" alt="Comparables mode ranking six sales around a subject" width="100%">
+<p><strong>Rank your comps.</strong> The Comparables view on the map weighs distance, recency and living area however you choose, then pins the best matches around your subject.</p>
 </td>
 <td width="50%" valign="top">
 <img src="./docs/assets/screen-shape-light.jpg" alt="Distributions for price, price per SF, living area and lot size, in Light mode" width="100%">
@@ -89,7 +89,7 @@ Every demo uses synthetic sales. No real MLS data ships with MarketsLab.
 
 1. **Open** [the app](https://willslab.ai/marketslab/) or the [downloaded HTML file](https://github.com/willslab-ai/marketslab/releases/latest/download/marketslab.html). The file works straight from your desktop.
 2. **Import** a CSV, TSV or TXT export, or paste a table copied from Excel or your MLS. MarketsLab recognizes common MLS and RESO columns and asks only when a column or status needs a decision.
-3. **Analyze** on the Trends, Shape, Map and Comp Suggester tabs, then print your exhibit.
+3. **Analyze** on the Trends, Shape and Map tabs, then print your exhibit.
 
 Missing coordinates? MarketsLab prepares a U.S. Census batch geocoding file for you. The [Guide](./docs/GUIDE.md) walks through every step.
 
