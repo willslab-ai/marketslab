@@ -21,12 +21,16 @@ export function marketNarrative({ count, market, measure, filters, models, perSF
   const span = exhibitDate.format(first) + ' through ' + exhibitDate.format(last);
   const text = ['The ' + market + ' analysis of ' + measure + ' includes ' + count.toLocaleString('en-US') + ' closed sales from ' + span + '.'];
   if (filters.length) text.push('Applied filters include ' + filters.join(', ') + '.');
-  for (const { label, fit } of fitted) {
+  for (const { label, order = 1, fit } of fitted) {
+    const r2 = fit.rSquared === null ? 'R² is undefined for constant values.' : 'R² = ' + fit.rSquared.toFixed(3) + '.';
+    if (order > 1) {
+      text.push('The ' + label.toLowerCase() + ' fit shows a curved trend whose rate of change varies across the period. ' + r2);
+      continue;
+    }
     const { period, monthly } = fittedRates(fit, unit, perSF);
     const change = period ? 'shows a net change of ' + period + ' over the period (' + monthly + ' per month on average).'
       : 'starts at a nonpositive fitted value, so percentage change is unavailable.';
-    text.push('The ' + label.toLowerCase() + ' fit ' + change + ' ' +
-      (fit.rSquared === null ? 'R² is undefined for constant values.' : 'R² = ' + fit.rSquared.toFixed(3) + '.'));
+    text.push('The ' + label.toLowerCase() + ' fit ' + change + ' ' + r2);
   }
   return text.join(' ');
 }

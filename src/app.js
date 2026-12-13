@@ -327,6 +327,7 @@ function restoreChartState(state) {
   if (['2', '3', '4', '5'].includes(state.degree)) degree.value = state.degree;
   if (['percent', 'dollars'].includes(state.unit)) unit.value = state.unit;
   document.querySelector('#degree-control').hidden = model.value === 'linear';
+  document.querySelector('#unit-control').hidden = model.value === 'polynomial';
   if (!sales.length || !Array.isArray(state.cutoffs)) return;
   const restored = limits.map((limit, index) =>
     Number.isFinite(state.cutoffs[index]) && state.enabled?.[index] !== false ? state.cutoffs[index] : limit
@@ -1613,6 +1614,7 @@ unit.onchange = degree.onchange = () => {
 };
 model.onchange = () => {
   document.querySelector('#degree-control').hidden = model.value === 'linear';
+  document.querySelector('#unit-control').hidden = model.value === 'polynomial';
   saveChartState();
   drawTrend();
 };
@@ -1730,6 +1732,8 @@ function drawTrendChart(targetPlot, summary, caption, eligible, perSF, needsSubj
     const fit = series.fit;
     if (!fit) {
       label.textContent = series.label + ' needs ' + (series.order + 1) + ' distinct dates';
+    } else if (series.order > 1) {
+      label.textContent = series.label + ' · Rate varies along curve · R² ' + (fit.rSquared === null ? '—' : fit.rSquared.toFixed(3));
     } else {
       const { monthly, period } = fittedRates(fit, unit.value, perSF);
       label.textContent = series.label + ' · ' + (monthly ? monthly + '/mo avg. · ' + period + ' over period' : 'percentage unavailable') +
@@ -1936,13 +1940,20 @@ function renderTrendVerification() {
       const fit = m.fit;
       const metrics = document.createElement('dl');
       const values = [['Fitted starting value', verificationCurrency.format(fit.start)]];
-      if (m.order === 1) values.push(['Daily slope (95% CI)', verificationCurrency.format(fit.daily) +
-        (fit.slopeCI95 ? ' (' + fit.slopeCI95.map((v) => verificationCurrency.format(v)).join(' to ') + ')' : ' (interval unavailable)')]);
-      values.push(
-        ['Net period change ($)', verificationCurrency.format(fit.daily * rows.at(-1).days)],
-        ['Average monthly change ($)', verificationCurrency.format(fit.monthly)],
-        ['Average monthly change (%)', fit.start > 0 ? verificationPercent.format(fit.monthly / fit.start) : '—']
-      );
+      if (m.order === 1) {
+        values.push(
+          ['Daily slope (95% CI)', verificationCurrency.format(fit.daily) +
+            (fit.slopeCI95 ? ' (' + fit.slopeCI95.map((v) => verificationCurrency.format(v)).join(' to ') + ')' : ' (interval unavailable)')],
+          ['Net period change ($)', verificationCurrency.format(fit.daily * rows.at(-1).days)],
+          ['Average monthly change ($)', verificationCurrency.format(fit.monthly)],
+          ['Average monthly change (%)', fit.start > 0 ? verificationPercent.format(fit.monthly / fit.start) : '—']
+        );
+      } else {
+        values.push(
+          ['Fitted ending value', verificationCurrency.format(fit.predict(rows.at(-1).days))],
+          ['Rate of change', 'Varies along curve']
+        );
+      }
       values.push(['R²', fit.rSquared === null ? '—' : fit.rSquared.toFixed(4)]);
       for (const [metricKey, value] of values) {
         const term = document.createElement('dt');
@@ -2840,6 +2851,7 @@ function resetProjectControls() {
   degree.value = '3';
   unit.value = 'percent';
   document.querySelector('#degree-control').hidden = true;
+  document.querySelector('#unit-control').hidden = false;
   showSubject.checked = true;
   showMedian.checked = true;
   shapeRange.value = 'central';
